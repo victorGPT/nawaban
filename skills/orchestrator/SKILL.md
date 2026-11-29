@@ -16,6 +16,12 @@ disable-model-invocation: true
 
 钩子不跑、或不在 Claude Code 里 → 见 [harnesses.md](harnesses.md)。
 
+## 省往返
+
+- 独立的只读调用一次发完；先看清一条命令返回的字段再批量写。
+- 等结果用一次阻塞等待或完成通知，不隔几轮反复查同一状态，也不 sleep 后再查。
+- 等回报时不查 worker 进度。
+
 ## 按发生的事挑 skill
 
 | 发生了什么 | skill |
