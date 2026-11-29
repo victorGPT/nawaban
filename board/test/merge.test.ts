@@ -710,7 +710,11 @@ it('refuses to merge in a repository with its own scripts/merge.sh, naming it, b
   try {
     const r = await mergeAsTheWorker('M-OWN', 't7o', worktree)
     expect(r.code).toBe(1)
-    expect(r.stderr).toMatchInlineSnapshot()
+    expect(r.stderr).toMatchInlineSnapshot(`
+      "✗ 拒合 PR #5：这个仓库用 scripts/merge.sh 合并，nawaban merge 不跑它的闸
+        跑 scripts/merge.sh 5，合完 nawaban event M-OWN link pr:<PR 链接>，再 nawaban close M-OWN --done
+      "
+    `)
     expect(r.gh).not.toMatch(/^pr merge/m)
     expect(await stateOf(id)).not.toBe('completed')
     await writeFile(join(tmp, 'pr-M-OWN.json'), JSON.stringify({ ...greenCodePr('M-OWN'), state: 'MERGED', mergeCommit: { oid: 'f00' } }))

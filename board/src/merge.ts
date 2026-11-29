@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { block, board, type MessageView } from '@vercel/board'
 import { parse as parseYaml } from 'yaml'
-import { checksOf, claimAssignedToMe, envReachingThisBoardWithoutToken, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, pickupBrief, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, workerProfileOf } from './dispatch.ts'
+import { checksOf, claimAssignedToMe, envReachingThisBoardWithoutToken, finishAfterOwnScript, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, ownMergeScriptOf, pickupBrief, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, workerProfileOf } from './dispatch.ts'
 import { githubTokenOf } from './github-account.ts'
 import { mergeGate, projectOf, tasksThePullRequestNames } from './impact.ts'
 import { checkName, checkPassed, checkPending, checkSucceeded, type Check } from './pulls.ts'
@@ -399,6 +399,11 @@ async function theOneTicketOfThisProjectThePullRequestNames(pr: PullRequest, roo
   return more.length ? null : (only ?? null)
 }
 
+async function refuseWhereTheRepositoryHasItsOwnMergeScript(pr: PullRequest, task: MessageView) {
+  const script = await ownMergeScriptOf(process.cwd())
+  if (script) throw new Refused(`拒合 PR #${pr.number}：这个仓库用 ${script} 合并，nawaban merge 不跑它的闸`, EXIT.refused, `跑 ${script} ${pr.number}，合完 ${finishAfterOwnScript(task.labels.key ?? task.id)}`)
+}
+
 async function outcomeOf(r: Run): Promise<Outcome> {
   const pr = await viewOf(r.n)
   if (!r.root) return { kind: 'refused', why: '在本仓库的 worktree 里跑 merge' }
@@ -408,6 +413,7 @@ async function outcomeOf(r: Run): Promise<Outcome> {
   r.root = (await repositoryOfProject(r.task.channel)) ?? r.root
   const alreadyMerged = pr.state === 'MERGED' && !!pr.mergeCommit
   if (!alreadyMerged) {
+    await refuseWhereTheRepositoryHasItsOwnMergeScript(pr, r.task)
     r.task = await reclaimedIfItLapsedInMyHands(r.task)
     const gate = await gateBeforeTheIrreversibleMerge(pr, r.task, r.kr)
     if (gate) return gate
