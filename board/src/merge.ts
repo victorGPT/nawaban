@@ -52,7 +52,7 @@ type PullRequest = {
 }
 type Outcome =
   | { kind: 'waiting'; on: string }
-  | { kind: 'refused'; why: string }
+  | { kind: 'refused'; why: string; next?: string }
   | { kind: 'mergedButUnfinished'; left: string }
   | { kind: 'done'; did: string[]; thenRetire: string | null; pickedUp?: string }
 type Run = { n: string; wait: string; kr: string[]; task: MessageView | null; root: string | null }
@@ -399,11 +399,11 @@ async function theOneTicketOfThisProjectThePullRequestNames(pr: PullRequest, roo
   return more.length ? null : (only ?? null)
 }
 
-async function refuseWhereTheRepositoryHasItsOwnMergeScript(pr: PullRequest, task: MessageView) {
+async function refusedWhereTheRepositoryHasItsOwnMergeScript(pr: PullRequest, task: MessageView): Promise<Outcome | null> {
   const stale = await failureElseNull('git', ['fetch', '-q', 'origin', 'main'])
-  if (stale) throw new Refused(`拒合 PR #${pr.number}：git fetch origin main 失败，核不了仓库有没有自己的合并脚本：${stale}`, EXIT.refused, `修好后重跑 nawaban merge ${pr.number}`)
+  if (stale) return { kind: 'refused', why: `git fetch origin main 失败，核不了仓库有没有自己的合并脚本：${stale}` }
   const script = await ownMergeScriptOf(process.cwd())
-  if (script) throw new Refused(`拒合 PR #${pr.number}：这个仓库用 ${script} 合并，nawaban merge 不跑它的闸`, EXIT.refused, `跑 ${script} ${pr.number}，合完 ${finishAfterOwnScript(task.labels.key ?? task.id)}`)
+  return script ? { kind: 'refused', why: `这个仓库用 ${script} 合并，nawaban merge 不跑它的闸`, next: `跑 ${script} ${pr.number}，合完 ${finishAfterOwnScript(task.labels.key ?? task.id)}` } : null
 }
 
 async function outcomeOf(r: Run): Promise<Outcome> {
@@ -415,7 +415,8 @@ async function outcomeOf(r: Run): Promise<Outcome> {
   r.root = (await repositoryOfProject(r.task.channel)) ?? r.root
   const alreadyMerged = pr.state === 'MERGED' && !!pr.mergeCommit
   if (!alreadyMerged) {
-    await refuseWhereTheRepositoryHasItsOwnMergeScript(pr, r.task)
+    const ownScript = await refusedWhereTheRepositoryHasItsOwnMergeScript(pr, r.task)
+    if (ownScript) return ownScript
     r.task = await reclaimedIfItLapsedInMyHands(r.task)
     const gate = await gateBeforeTheIrreversibleMerge(pr, r.task, r.kr)
     if (gate) return gate
@@ -461,7 +462,7 @@ async function unfinished(r: Run, o: Exclude<Outcome, { kind: 'waiting' | 'done'
   const note = noteOf(o, r.n)
   const unrecorded = await noteElseWhyNot(r, note)
   await tellOrchestrator(r, `${r.task?.labels.key ?? ''} PR #${r.n} ${note}${unrecorded ? `（${unrecorded}）` : ''}`.replace(/\s*\n\s*/g, ' ').trim())
-  throw new Refused(lineOf(o, r.n) + (unrecorded ? `（${unrecorded}）` : ''), EXIT_CODE[o.kind], `修好后重跑 nawaban merge ${r.n}`)
+  throw new Refused(lineOf(o, r.n) + (unrecorded ? `（${unrecorded}）` : ''), EXIT_CODE[o.kind], (o.kind === 'refused' && o.next) || `修好后重跑 nawaban merge ${r.n}`)
 }
 
 async function report(o: Outcome, r: Run): Promise<Said> {

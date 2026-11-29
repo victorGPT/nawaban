@@ -711,6 +711,7 @@ it('refuses to merge in a repository with its own scripts/merge.sh, naming it, b
     expect(unreachable.code).toBe(1)
     expect(unreachable.stderr).toContain('git fetch origin main 失败')
     expect(unreachable.gh).not.toMatch(/^pr merge/m)
+    expect(await lastNote(id)).toContain('merge: 拒合 — git fetch origin main 失败')
     const r = await mergeAsTheWorker('M-OWN', 't7o', worktree)
     expect(r.code).toBe(1)
     expect(r.stderr).toMatchInlineSnapshot(`
@@ -719,6 +720,8 @@ it('refuses to merge in a repository with its own scripts/merge.sh, naming it, b
       "
     `)
     expect(r.gh).not.toMatch(/^pr merge/m)
+    expect(await lastNote(id)).toContain('merge: 拒合 — 这个仓库用 scripts/merge.sh 合并')
+    expect(r.hc).toMatch(/^send to1 M-OWN PR #5 merge: 拒合 — 这个仓库用 scripts\/merge.sh 合并/m)
     expect(await stateOf(id)).not.toBe('completed')
     await writeFile(join(tmp, 'pr-M-OWN.json'), JSON.stringify({ ...greenCodePr('M-OWN'), state: 'MERGED', mergeCommit: { oid: 'f00' } }))
     expect((await mergeAsTheWorker('M-OWN', 't7o', worktree)).code).toBe(0)
