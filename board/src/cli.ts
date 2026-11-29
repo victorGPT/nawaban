@@ -12,6 +12,7 @@ import { importOld } from './import.ts'
 import { merge } from './merge.ts'
 import { jsonOkr, okr, okrStat } from './okr.ts'
 import { status } from './orchestrator.ts'
+import { retire } from './retire.ts'
 import { boardDirAsConfiguredWhenAsked, DIR, PORT, serve, urlFor, web, webOverTailnet } from './server.ts'
 import { share } from './github-push.ts'
 import { backup } from './backup.ts'
@@ -209,6 +210,17 @@ const COMMANDS: Record<string, Command> = {
     run: (rest) => dispatch(rest),
   },
   merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票，领下一张或收掉 worker', flags: [['--wait <时长>', '领指派给你的下一张最多等多久，默认 10m'], ['--kr "<KR>=<后值> 实测|预计"', '带验收检查的票由检查关票，登记过的 KR 结果在这里报'], ['--json', '输出 JSON']], run: (rest) => merge(rest) },
+  retire: {
+    group: '少用',
+    usage: 'retire [终端]...',
+    about: '收做完的 worker：关窗，窗口确认关上后删 worktree；默认只列将收哪些和不收的原因',
+    flags: [
+      ['--yes', '真收：一个一个来，任何一步失败就停；收不掉的原因记到票上'],
+      ['--wait <时长>', '还在忙的最多等多久，例如 3m，默认不等'],
+      ['--json', '输出 JSON'],
+    ],
+    run: (rest) => retire(rest),
+  },
   'okr-stat': { group: '少用', usage: 'okr-stat verdicts|prereg|drift', about: 'nawaban 自己 KR 的量法：声明符合率、预注册占比、账本漂移', run: (rest) => okrStat(rest, board(), DIR) },
   route: { group: '少用', usage: 'route --brief <文本>', about: '只看自动路由会交给哪个在跑的 worker，不派', flags: [['--agent claude|codex|agy', '默认 claude'], ['--model <模型>', 'claude 默认 opus'], ['--json', '输出 JSON']], run: (rest) => route(rest) },
   tell: { group: '少用', usage: 'tell <票> <一句>', about: 'worker 把「回报：<票> <一句>」发给当前编排者；没找到就记在票上', run: (rest) => tell(rest) },

@@ -27,7 +27,7 @@ printf '%s\\n' "$*" >> "$HC_LOG"
 case "$1" in
   get) if [ "$2" = "$HC_ORCH" ]; then echo '{"labels":{"role":"orchestrator"}}'; elif [ -f "$HC_WORKERS/$2.json" ]; then cat "$HC_WORKERS/$2.json"; else echo '{"labels":{}}'; fi ;;
   ls) echo "{\\"terminals\\":[{\\"address\\":\\"$HC_ORCH\\",\\"state\\":\\"live\\",\\"cwd\\":\\"$HC_ORCH_CWD\\"}]}" ;;
-  kill) if [ -n "$HC_KILL_FAIL" ]; then echo 'no such terminal' >&2; exit 1; fi ;;
+  run) if [ -n "$HC_RUN_FAIL" ]; then echo 'no core' >&2; exit 1; fi; echo '{"address":"t99"}' ;;
 esac
 `
 
@@ -151,6 +151,7 @@ async function mergeAsTheWorker(key: string, terminal: string, worktree: string,
   return { ...r, hc: await read(hcLog), gh: await read(ghLog), ghTokens: (await read(`${ghLog}.tokens`)).trim().split('\n') }
 }
 
+const outsideRetire = (hc: string) => /^run --bg .* retire (\S+) --yes --wait \S+$/m.exec(hc)?.[1]
 const lastNote = async (id: string) => (await replies(id)).at(-1)?.text ?? ''
 const ORCH_SESSION = 'orch0000-0000'
 
@@ -374,7 +375,7 @@ it('merges a green reviewed PR, pulls the main checkout, closes the ticket with 
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(r.stdout).toMatchInlineSnapshot(`
-    "✓ 已合 PR #5，主检出已 pull，M-GO 已关，收 worker t74
+    "✓ 已合 PR #5，主检出已 pull，M-GO 已关，叫外面的 retire 收 worker t74
     "
   `)
   expect(r.gh).toContain(`pr merge 5 --squash --match-head-commit ${HEAD}`)
@@ -384,21 +385,22 @@ it('merges a green reviewed PR, pulls the main checkout, closes the ticket with 
   const all = await replies(id)
   expect(all.some((x) => x.blocks.some((b) => b.schema === 'nawaban-link' && (b.data as { ref: string }).ref === 'https://github.com/o/r/pull/M-GO'))).toBe(true)
   expect(all.at(-1)?.text).toMatch(/^merge: 已合 PR #5，.*收 worker t74/)
-  expect(existsSync(worktree)).toBe(false)
-  expect(r.hc.trim().split('\n').at(-1)).toBe('kill t74')
+  expect(existsSync(worktree)).toBe(true)
+  expect(outsideRetire(r.hc)).toBe('t74')
   expect(r.hc).not.toMatch(/^send/m)
 })
 
 it('retires the worker on a rerun once its worktree is gone, leaving a ticket assigned to it unclaimed', async () => {
   const { worktree } = await workerOnItsOwnTicket('M-GONE', 't77', greenCodePr('M-GONE'), 'dispatched', 'gone-chan')
-  const first = await mergeAsTheWorker('M-GONE', 't77', worktree, { HC_KILL_FAIL: '1' })
+  const first = await mergeAsTheWorker('M-GONE', 't77', worktree, { HC_RUN_FAIL: '1' })
   expect(first.code).toBe(1)
-  expect(existsSync(worktree)).toBe(false)
+  expect(existsSync(worktree)).toBe(true)
   const next = await ticketTheCliOwns('M-GONE-NEXT', 'gone-chan', 'cc-aaaa1111')
   await writeFile(join(tmp, 'pr-M-GONE.json'), JSON.stringify({ ...greenCodePr('M-GONE'), state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } }))
+  await git(repo, 'worktree', 'remove', worktree)
   const rerun = await mergeAsTheWorker('M-GONE', 't77', repo)
   expect(rerun.code).toBe(0)
-  expect(rerun.hc.trim().split('\n').at(-1)).toBe('kill t77')
+  expect(outsideRetire(rerun.hc)).toBe('t77')
   expect(await holderOf(next)).toBeNull()
 })
 
@@ -417,21 +419,21 @@ it('counts a worker that has already exited as retired on a rerun, even with its
   const rerun = await mergeAsTheWorker('M-EXITED', 't78', worktree)
   expect(rerun.code).toBe(0)
   expect(rerun.stdout).toContain('worker t78 已不在')
-  expect(rerun.hc).not.toMatch(/^(kill|send)/m)
+  expect(rerun.hc).not.toMatch(/^(kill|send|run)/m)
 })
 
-it('tells the orchestrator when the kill fails after the worktree is gone, and a rerun from the main checkout finishes the retirement', async () => {
+it('tells the orchestrator when the outside retire does not start, leaving the worktree, and a rerun from its worktree starts it', async () => {
   const { id, worktree } = await workerOnItsOwnTicket('M-KILL', 't76')
-  const first = await mergeAsTheWorker('M-KILL', 't76', worktree, { HC_KILL_FAIL: '1' })
+  const first = await mergeAsTheWorker('M-KILL', 't76', worktree, { HC_RUN_FAIL: '1' })
   expect(first.code).toBe(1)
   expect(await stateOf(id)).toBe('completed')
-  expect(existsSync(worktree)).toBe(false)
-  expect(first.hc).toMatch(new RegExp(`^send ${ORCH} M-KILL PR #5 merge: 已合未收完 — hc kill t76 失败`, 'm'))
+  expect(existsSync(worktree)).toBe(true)
+  expect(first.hc).toMatch(new RegExp(`^send ${ORCH} M-KILL PR #5 merge: 已合未收完 — 起不来收 worker 的 retire`, 'm'))
   await writeFile(join(tmp, 'pr-M-KILL.json'), JSON.stringify({ ...greenCodePr('M-KILL'), state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } }))
-  const rerun = await mergeAsTheWorker('M-KILL', 't76', repo)
+  const rerun = await mergeAsTheWorker('M-KILL', 't76', worktree)
   expect(rerun.code).toBe(0)
   expect(rerun.gh.match(/^pr merge/gm)).toHaveLength(1)
-  expect(rerun.hc.trim().split('\n').at(-1)).toBe('kill t76')
+  expect(outsideRetire(rerun.hc)).toBe('t76')
 })
 
 it('claims the ticket assigned to it once merged, ahead of an older one in the pool, and prints the brief to carry on, pushing nothing', async () => {
@@ -444,7 +446,7 @@ it('claims the ticket assigned to it once merged, ahead of an older one in the p
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(await stateOf(id)).toBe('completed')
-  expect(r.hc).not.toMatch(/^(kill|send)/m)
+  expect(r.hc).not.toMatch(/^(kill|send|run)/m)
   expect(await holderOf(next)).toMatch(/\+cc-aaaa1111$/)
   expect((await team.thread(next)).message.labels.terminal).toBe('t75')
   expect(await holderOf(pool)).toBeNull()
@@ -465,7 +467,7 @@ it('claims the ticket assigned to it once merged when another principal owns it,
   const r = await mergeAsTheWorker('M-SYNCED', 't84', worktree)
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
-  expect(r.hc).not.toMatch(/^kill/m)
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
   expect(await holderOf(next)).toMatch(/\+cc-aaaa1111$/)
   expect(r.stdout).toContain('任务：M-SYNCED-NEXT')
   expect(existsSync(worktree)).toBe(true)
@@ -477,8 +479,8 @@ it('retires a worker that took its ticket without a dispatch, found by the termi
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(await lastNote(id)).toMatch(/收 worker t79/)
-  expect(existsSync(worktree)).toBe(false)
-  expect(r.hc.trim().split('\n').at(-1)).toBe('kill t79')
+  expect(existsSync(worktree)).toBe(true)
+  expect(outsideRetire(r.hc)).toBe('t79')
 })
 
 it('leaves an unassigned ticket in the pool and retires the worker once nothing is assigned to it within the wait', async () => {
@@ -488,8 +490,8 @@ it('leaves an unassigned ticket in the pool and retires the worker once nothing 
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(await holderOf(pooled)).toBeNull()
-  expect(existsSync(worktree)).toBe(false)
-  expect(r.hc.trim().split('\n').at(-1)).toBe('kill t7a')
+  expect(existsSync(worktree)).toBe(true)
+  expect(outsideRetire(r.hc)).toBe('t7a')
 })
 
 it('claims a ticket assigned to it while its merge waits', async () => {
@@ -502,18 +504,27 @@ it('claims a ticket assigned to it while its merge waits', async () => {
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(await holderOf(late)).toMatch(/\+cc-aaaa1111$/)
-  expect(r.hc).not.toMatch(/^kill/m)
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
 }, 40_000)
 
 it('finishes retiring a worker that took its ticket without a dispatch on a rerun after the close unset its terminal label', async () => {
   const { id, worktree } = await workerOnItsOwnTicket('M-SELFK', 't7b', greenCodePr('M-SELFK'), 'claimedInItsTerminal')
-  const first = await mergeAsTheWorker('M-SELFK', 't7b', worktree, { HC_KILL_FAIL: '1' })
+  const first = await mergeAsTheWorker('M-SELFK', 't7b', worktree, { HC_RUN_FAIL: '1' })
   expect(first.code).toBe(1)
   expect(await stateOf(id)).toBe('completed')
   await writeFile(join(tmp, 'pr-M-SELFK.json'), JSON.stringify({ ...greenCodePr('M-SELFK'), state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } }))
-  const rerun = await mergeAsTheWorker('M-SELFK', 't7b', repo)
+  const rerun = await mergeAsTheWorker('M-SELFK', 't7b', worktree)
   expect(rerun.code).toBe(0)
-  expect(rerun.hc.trim().split('\n').at(-1)).toBe('kill t7b')
+  expect(outsideRetire(rerun.hc)).toBe('t7b')
+})
+
+it('finds a Codex worker by the terminal that started in its worktree when neither a dispatch nor its claim recorded one', async () => {
+  const { id, worktree } = await workerOnItsOwnTicket('M-CODEX', 't7n', greenCodePr('M-CODEX'), 'claimedInItsTerminal')
+  await team.as(null).label(id, { unset: ['terminal'] })
+  const r = await mergeAsTheWorker('M-CODEX', 't7n', worktree)
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(outsideRetire(r.hc)).toBe('t7n')
+  expect(await lastNote(id)).toContain('收 worker t7n')
 })
 
 it('reads a terminal label left by a lapsed claim as no holder, so the worker claims that ticket rather than being kept for it', async () => {
@@ -523,7 +534,7 @@ it('reads a terminal label left by a lapsed claim as no holder, so the worker cl
   const r = await mergeAsTheWorker('M-STALE', 't7c', worktree)
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
-  expect(r.hc).not.toMatch(/^kill/m)
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
   expect(await holderOf(next)).toMatch(/\+cc-aaaa1111$/)
 })
 
@@ -534,7 +545,7 @@ it('leaves a worker alone that still holds another open ticket from its terminal
   const r = await mergeAsTheWorker('M-BUSY', 't7e', worktree)
   expect(r.code).toBe(0)
   expect(await stateOf(id)).toBe('completed')
-  expect(r.hc).not.toMatch(/^(kill|send)/m)
+  expect(r.hc).not.toMatch(/^(kill|send|run)/m)
   expect(await lastNote(id)).toContain('t7e 还有 M-BUSY-OTHER，留着')
   expect(existsSync(worktree)).toBe(true)
 })
@@ -545,7 +556,7 @@ it('keeps the worker and tells the orchestrator when claiming its next ticket fa
   expect(r.code).toBe(1)
   expect(await stateOf(id)).toBe('completed')
   expect(r.stderr).toContain("领下一张出错，worker t7d 留着：--wait 要写成 30s、10m、1h 这样的时长，不是 soon")
-  expect(r.hc).not.toMatch(/^kill/m)
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
   expect(r.hc).toMatch(/^send to1 M-CLAIMERR PR #5 merge: 已合未收完 — 领下一张出错/m)
   expect(existsSync(worktree)).toBe(true)
 })
@@ -563,7 +574,7 @@ it('claims nothing for the worker when merge runs from another terminal, and lea
   expect(r.code).toBe(0)
   expect(await holderOf(assigned)).toBeNull()
   expect(await holderOf(pooled)).toBeNull()
-  expect(r.hc).not.toMatch(/^kill/m)
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
   expect(existsSync(worktree)).toBe(true)
   expect(await lastNote(id)).toMatch(/worker t7g 留着：merge 不在它的终端里跑/)
 })
@@ -577,7 +588,7 @@ it('keeps a worker that claimed a ticket while its merge waited, rather than ret
   const r = await merging
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
-  expect(r.hc).not.toMatch(/^kill/m)
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
   expect(existsSync(worktree)).toBe(true)
   expect(await lastNote(id)).toContain('t7j 还有 M-RACE-SIDE，留着')
 })
@@ -591,7 +602,7 @@ it('keeps a worker that holds a claim its terminal label never reached, so a rer
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(await holderOf(spare)).toBeNull()
-  expect(r.hc).not.toMatch(/^kill/m)
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
 })
 
 it('merges, but leaves the plugin unpulled and tells the orchestrator while what it would pull carries a schema change, whatever this PR touched', async () => {
@@ -607,13 +618,13 @@ it('merges, but leaves the plugin unpulled and tells the orchestrator while what
   expect((await git(plugin, 'rev-parse', 'HEAD')).stdout).toBe(before)
   expect(r.hc).toMatch(new RegExp(`^send ${ORCH} M-SCHEMA PR #5 merge: 已合未收完 — 插件要拉进来的改动里有 schema，要决策者点头再 pull；pull 之后重跑 merge 收尾$`, 'm'))
   expect(await lastNote(id)).toBe('merge: 已合未收完 — 插件要拉进来的改动里有 schema，要决策者点头再 pull；pull 之后重跑 merge 收尾')
-  expect(r.hc).not.toMatch(/^kill/m)
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
   await git(plugin, 'pull', '-q', '--ff-only')
   const landed = (await git(plugin, 'rev-parse', 'HEAD')).stdout.trim()
   await writeFile(join(tmp, 'pr-M-SCHEMA.json'), JSON.stringify({ ...greenCodePr('M-SCHEMA'), state: 'MERGED', mergeCommit: { oid: landed } }))
   const rerun = await mergeAsTheWorker('M-SCHEMA', 't77', worktree, { NAWABAN_PLUGIN_DIR: plugin })
   expect(rerun.code).toBe(0)
-  expect(rerun.hc.trim().split('\n').at(-1)).toBe('kill t77')
+  expect(outsideRetire(rerun.hc)).toBe('t77')
 })
 
 it('holds a schema change when the main checkout is the plugin, never pulling it in first', async () => {
