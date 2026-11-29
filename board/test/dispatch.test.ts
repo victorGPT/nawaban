@@ -841,6 +841,42 @@ it('builds the worktree in the repository of the ticket project, not the one dis
   expect((await git(join(tmp, 'repo-d-elsewhere'), 'remote', 'get-url', 'origin')).stdout.trim()).toBe(join(tmp, 'origin.git'))
 })
 
+async function roubaoCarriesItsOwnMergeScript() {
+  await mkdir(join(roubao, 'scripts'), { recursive: true })
+  await writeFile(join(roubao, 'scripts', 'merge.sh'), '#!/bin/sh\n')
+  await git(roubao, 'add', '.')
+  await git(roubao, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'merge.sh')
+  await git(roubao, 'push', '-q', 'origin', 'HEAD:main')
+  await writeFile(join(tmp, 'board', 'repos.json'), JSON.stringify({ nawaban: repo, roubao }))
+}
+
+it('briefs a ticket of a repository with scripts/merge.sh to merge with it, and one of a repository without to nawaban merge', async () => {
+  await roubaoCarriesItsOwnMergeScript()
+  await team.as(null).tasks.create('roubao', { id: 'D-ROUBAO', text: 'D-ROUBAO', labels: { key: 'D-ROUBAO' } })
+  await newTask('D-NAWABAN')
+  const dispatched = async (key: string) => (await dispatchInTheRepositoryAsWindowAaaa1111([key, '--brief', 'b', '--accept', 'a', '--check', 'true', '--new'], { HC_ORCH: 'to1' })).hc
+  const inRoubao = await dispatched('D-ROUBAO')
+  expect(inRoubao).toContain('跑 scripts/merge.sh <PR 号>')
+  expect(inRoubao).toContain('nawaban close D-ROUBAO --done')
+  expect(inRoubao).not.toContain('跑 nawaban merge')
+  expect(inRoubao).not.toContain('nawaban merge 合并前')
+  const inNawaban = await dispatched('D-NAWABAN')
+  expect(inNawaban).toContain('跑 nawaban merge <PR 号>')
+  expect(inNawaban).toContain('nawaban merge 合并前')
+  expect(inNawaban).not.toContain('merge.sh')
+})
+
+it('prints the same merge command on claim --ready in a worktree whose origin/main is older than the scripts/merge.sh there', async () => {
+  await roubaoCarriesItsOwnMergeScript()
+  const beforeTheScript = (await git(roubao, 'rev-list', '--max-parents=0', 'HEAD')).stdout.trim()
+  await git(roubao, 'update-ref', 'refs/remotes/origin/main', beforeTheScript)
+  expect((await nawabanInTheRepositoryAsWindowAaaa1111('create', ['RB-NEXT', '--priority', 'P2', '--title', 'next', '--project', 'roubao-ready'], {})).code).toBe(0)
+  const r = await nawabanInTheRepositoryAsWindowAaaa1111('claim', ['--ready', '--project', 'roubao-ready'], {}, roubao)
+  expect(r.code).toBe(0)
+  expect(r.stdout).toContain('跑 scripts/merge.sh <PR 号>')
+  expect(r.stdout).not.toContain('跑 nawaban merge')
+})
+
 it('refuses a ticket whose project has no repository in repos.json, and starts nothing', async () => {
   const id = (await team.as(null).tasks.create('unlisted', { id: 'D-UNLISTED', text: 'D-UNLISTED', labels: { key: 'D-UNLISTED' } })).task.id
   const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-UNLISTED', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })

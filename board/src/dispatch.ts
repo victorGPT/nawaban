@@ -435,20 +435,38 @@ const MERGE_LINE = `收尾：验收没说不合并时，PR 的 CI 绿、评论�
 
 const MERGE_LINE_WITH_NO_TICKET_FOR_NAWABAN_MERGE_TO_FIND = '收尾：验收没说不合并时，PR 的 CI 绿之后按仓库文档（如 docs/agents/review.md）的合并方式合；这次没有票，别用 nawaban merge'
 
+const OWN_MERGE_SCRIPT = 'scripts/merge.sh'
+
+export async function ownMergeScriptOf(dir: string): Promise<string | null> {
+  const listed = await stdoutOrNullOnFailure('git', ['-C', dir, 'ls-tree', '--full-tree', '--name-only', 'origin/main', OWN_MERGE_SCRIPT])
+  if (listed === null) throw new Refused(`${dir} 读不到 origin/main，核不了仓库有没有自己的 ${OWN_MERGE_SCRIPT}`, 1, '先 git fetch origin main')
+  return listed.trim() || null
+}
+
+export const finishAfterOwnScript = (ref: string) => `nawaban event ${ref} link pr:<PR 链接>，再 nawaban close ${ref} --done`
+
+const mergeLineOf = (ref: string, ownScript: string | null) =>
+  ownScript
+    ? `收尾：验收没说不合并时，PR 过了仓库文档（如 docs/agents/review.md）要的评审之后，跑 ${ownScript} <PR 号>，拒合就照它打印的修法补，不用 nawaban merge。合完 ${finishAfterOwnScript(ref)}（票登记了 KR 时，close 带上 --kr "<KR>=<后值> 实测|预计"）`
+    : MERGE_LINE
+
 const freshWorktreeLine = (wt: Worktree, merge: string) =>
   `worktree：${wt.path}（分支 ${wt.branch}，已从 origin/main 拉好；只在这里改，只在 ${wt.branch} 上提交和开 PR，不另开分支）。${merge}`
 
-const reusedWorktreeLine = (wt: Worktree) =>
-  `worktree：接着用 ${wt.path}，先 git fetch origin main && git switch -c ${wt.branch} origin/main，只在这个分支上改、提交和开 PR，不另开分支。${MERGE_LINE}`
+const reusedWorktreeLine = (wt: Worktree, merge: string) =>
+  `worktree：接着用 ${wt.path}，先 git fetch origin main && git switch -c ${wt.branch} origin/main，只在这个分支上改、提交和开 PR，不另开分支。${merge}`
 
 type ReportsVia = { ref: string } | { name: string; orch: string }
 
-const checksLines = (checks: string[]) =>
-  checks.length ? ['验收检查（nawaban merge 合并前用看板的 tasks run 在 PR head 上逐条跑，全过才合并并关票；有一条非 0 就拒合，票记 failed 和输出尾巴。先在本地跑过）：', ...checks.map((c) => `  ${c}`)] : []
+const CHECKS_HEAD = '验收检查（nawaban merge 合并前用看板的 tasks run 在 PR head 上逐条跑，全过才合并并关票；有一条非 0 就拒合，票记 failed 和输出尾巴。先在本地跑过）：'
+const CHECKS_HEAD_WHERE_THE_WORKER_RUNS_THEM = '验收检查（合并前自己在 PR head 上逐条跑，全过才合并，结果记票）：'
+
+const checksLines = (checks: string[], ownScript: string | null) =>
+  checks.length ? [ownScript ? CHECKS_HEAD_WHERE_THE_WORKER_RUNS_THEM : CHECKS_HEAD, ...checks.map((c) => `  ${c}`)] : []
 
 const SPEND_ROUND_TRIPS_LINE = '省往返：独立的只读调用一次发完；等结果用一次阻塞等待或完成通知，不隔几轮反复查同一状态，也不 sleep 后再查；先看清一条命令返回的字段再批量写'
 
-function briefReportingTo(via: ReportsVia, brief: string, accept: string, worktreeLine: string, firstSteps: string[] = [], checks: string[] = [], peers: string[] = []): string {
+function briefReportingTo(via: ReportsVia, brief: string, accept: string, worktreeLine: string, ownScript: string | null, firstSteps: string[] = [], checks: string[] = [], peers: string[] = []): string {
   const [task, reportLines] =
     'ref' in via
       ? [`${via.ref}（nawaban show ${via.ref} 看全文；认领、进展、关闭用 nawaban claim|event|close 记）`, [`  nawaban tell ${via.ref} "完成 PR #<号>"`, `  nawaban tell ${via.ref} "受阻，详情在票上"`]]
@@ -460,7 +478,7 @@ function briefReportingTo(via: ReportsVia, brief: string, accept: string, worktr
     brief,
     ...peers,
     `验收：${accept}`,
-    ...checksLines(checks),
+    ...checksLines(checks, ownScript),
     SPEND_ROUND_TRIPS_LINE,
     '完成或受阻时只发下面一行，照抄其一，完成的填 PR 号。结论、实测输出、卡在哪、要谁做什么和中途进展都记在票上，不发给编排者（每条消息都会叫醒它）：',
     ...reportLines,
@@ -574,7 +592,9 @@ export async function pickupBrief(task: MessageView, worktree: string): Promise<
   const declareFirst = `这张已替你认领，但认领时没登记 KR 影响：先跑 nawaban event ${ref} impact --o "<O 名>" --kr "<KR>=toward|away|hold"（纯基础设施写 --o 无），不然 merge 会拦`
   const root = await mainCheckoutRealPathOf(worktree)
   const others = root ? (await workersTouching(root, splitByFileOrDirectory(root, brief).files)).filter((o) => o.t.address !== process.env.HC_TERMINAL_ID) : []
-  return briefReportingTo({ ref }, brief, accept, reusedWorktreeLine({ path: worktree, branch: `wt/${ref.toLowerCase()}` }), [declareFirst], checksOf(replies), await peersLines(task.channel, others))
+  await stdoutOrNullOnFailure('git', ['-C', worktree, 'fetch', '-q', 'origin', 'main'])
+  const ownScript = await ownMergeScriptOf(worktree).catch(() => null)
+  return briefReportingTo({ ref }, brief, accept, reusedWorktreeLine({ path: worktree, branch: `wt/${ref.toLowerCase()}` }, mergeLineOf(ref, ownScript)), ownScript, [declareFirst], checksOf(replies), await peersLines(task.channel, others))
 }
 
 export async function claimReady(wait: string | undefined, project: string | undefined): Promise<Said> {
@@ -686,7 +706,8 @@ export function dispatch(argv: string[]): Promise<number> {
     }
     const wt = await worktreeOffOriginMain(checked.root, checked.name)
     const peers = await peersLines(checked.task?.channel, seat.overlaps)
-    const brief = briefReportingTo(a.ref ? { ref: a.ref } : { name: checked.name, orch: checked.orch }, a.brief, a.accept, freshWorktreeLine(wt, a.ref ? MERGE_LINE : MERGE_LINE_WITH_NO_TICKET_FOR_NAWABAN_MERGE_TO_FIND), [], a.checks, peers)
+    const ownScript = a.ref ? await ownMergeScriptOf(wt.path) : null
+    const brief = briefReportingTo(a.ref ? { ref: a.ref } : { name: checked.name, orch: checked.orch }, a.brief, a.accept, freshWorktreeLine(wt, a.ref ? mergeLineOf(a.ref, ownScript) : MERGE_LINE_WITH_NO_TICKET_FOR_NAWABAN_MERGE_TO_FIND), ownScript, [], a.checks, peers)
     const address = await startWorkerElseRemoveWorktree(checked, a, wt, brief)
     if (checked.task?.task?.for) await boardCliElseNothingToClaim(['tasks', 'assign', checked.task.id, '--pool', '--json'], `已派给 hc ${address}，但 ${checked.who} 还排给 ${checked.task.task.for}，放回公共池失败，它领不了`)
     await recordDispatchAsThisWindow(checked, a, address)

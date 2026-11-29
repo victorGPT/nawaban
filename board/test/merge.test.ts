@@ -703,6 +703,39 @@ it('picks up after a merged PR on a rerun without merging again', async () => {
   expect(await stateOf(id)).toBe('completed')
 })
 
+it('refuses to merge in a repository with its own scripts/merge.sh, naming it, but finishes a PR that script already merged', async () => {
+  const { id, worktree } = await workerOnItsOwnTicket('M-OWN', 't7o')
+  await upstreamCommit('own merge script', 'scripts/merge.sh')
+  try {
+    const unreachable = await mergeAsTheWorker('M-OWN', 't7o', worktree, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${join(tmp, 'gone.git')}.insteadOf`, GIT_CONFIG_VALUE_0: join(tmp, 'origin.git') })
+    expect(unreachable.code).toBe(1)
+    expect(unreachable.stderr).toContain('git fetch origin main 失败')
+    expect(unreachable.gh).not.toMatch(/^pr merge/m)
+    expect(await lastNote(id)).toContain('merge: 拒合 — git fetch origin main 失败')
+    const r = await mergeAsTheWorker('M-OWN', 't7o', worktree)
+    expect(r.code).toBe(1)
+    expect(r.stderr).toMatchInlineSnapshot(`
+      "✗ 拒合 PR #5：这个仓库用 scripts/merge.sh 合并，nawaban merge 不跑它的闸
+        跑 scripts/merge.sh 5，合完 nawaban event M-OWN link pr:<PR 链接>，再 nawaban close M-OWN --done
+      "
+    `)
+    expect(r.gh).not.toMatch(/^pr merge/m)
+    expect(await lastNote(id)).toContain('merge: 拒合 — 这个仓库用 scripts/merge.sh 合并')
+    expect(r.hc).toMatch(/^send to1 M-OWN PR #5 merge: 拒合 — 这个仓库用 scripts\/merge.sh 合并/m)
+    expect(await stateOf(id)).not.toBe('completed')
+    await writeFile(join(tmp, 'pr-M-OWN.json'), JSON.stringify({ ...greenCodePr('M-OWN'), state: 'MERGED', mergeCommit: { oid: 'f00' } }))
+    expect((await mergeAsTheWorker('M-OWN', 't7o', worktree)).code).toBe(0)
+    expect(await stateOf(id)).toBe('completed')
+  } finally {
+    const other = join(tmp, 'other-without-merge-script')
+    await exec('git', ['clone', '-q', join(tmp, 'origin.git'), other])
+    await git(other, 'rm', '-q', 'scripts/merge.sh')
+    await git(other, 'commit', '-q', '-m', 'drop')
+    await git(other, 'push', '-q', 'origin', 'HEAD:main')
+    await git(repo, 'fetch', '-q', 'origin', 'main')
+  }
+})
+
 it('merges a PR on its own branch by the one ticket of this project its body closes', async () => {
   await newTask('M-ELSEWHERE', 'another-project')
   const { id, worktree } = await workerOnItsOwnTicket('M-BODY', 't81', { ...greenCodePr('M-BODY'), title: 'fix merge', headRefName: 'feature/y', body: 'Closes M-BODY, M-ELSEWHERE' })
