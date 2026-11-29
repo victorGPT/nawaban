@@ -33,7 +33,8 @@ const failureElseNull = (cmd: string, args: string[]) => exec(cmd, args).then(()
 async function liveWindows(): Promise<Window[]> {
   const listed = await stdoutOrNullOnFailure('hc', ['ls', '--json'])
   if (listed === null) throw new Refused('hc ls 读不到，什么都没收')
-  return (JSON.parse(listed).terminals as Window[]).filter((t) => t.state === 'live')
+  const live = (JSON.parse(listed).terminals as Window[]).filter((t) => t.state === 'live')
+  return Promise.all(live.map(async (t) => ({ ...t, ...(await terminalOf(t.address)) })))
 }
 
 async function openTickets(): Promise<Open[]> {
@@ -65,6 +66,12 @@ async function worktreeOf(w: Window, root: string): Promise<{ worktree: string |
   return top && (await realpath(top)) !== root ? { worktree: await realpath(top) } : null
 }
 
+function upToAFooterSetOffByABlankLine(below: string[]): string[] {
+  const lastText = below.findLastIndex((l) => l.trim())
+  const footerStarts = below.slice(0, lastText + 1).findLastIndex((l) => !l.trim()) + 1
+  return footerStarts > 0 ? below.slice(0, footerStarts) : below.slice(0, lastText + 1)
+}
+
 async function draftElseNull(address: string): Promise<string | null> {
   const screen = await stdoutOrNullOnFailure('hc', ['read', address])
   const lines = screen?.split('\n') ?? []
@@ -72,8 +79,9 @@ async function draftElseNull(address: string): Promise<string | null> {
   if (at < 0) return '看不到输入框，认不出有没有草稿'
   const first = PROMPT_LINE.exec(lines[at]!)![1] ?? ''
   const below = lines.slice(at + 1)
-  const boxEnds = below.findIndex((l) => RULE_LINE.test(l) || /^\s*$/.test(l))
-  const typed = [first, ...below.slice(0, boxEnds < 0 ? below.length : boxEnds)].join('\n').replaceAll('│', '').trim()
+  const boxEnds = below.findIndex((l) => RULE_LINE.test(l))
+  const inTheBox = boxEnds < 0 ? upToAFooterSetOffByABlankLine(below) : below.slice(0, boxEnds)
+  const typed = [first, ...inTheBox].join('\n').replaceAll('│', '').trim()
   return typed && !PLACEHOLDERS_AN_AGENT_DRAWS_IN_AN_EMPTY_BOX.includes(typed) ? `输入框里有字：${typed.split('\n')[0]!.slice(0, 40)}` : null
 }
 
@@ -144,10 +152,17 @@ async function ticketNotSettledElseNull(w: Window, open: Open[]): Promise<string
   return null
 }
 
-async function verdictOn(address: string, s: Surroundings): Promise<Verdict> {
-  const listed = s.windows.find((x) => x.address === address)
-  const full = (await terminalOf(address)) as Window | null
-  const window: Window = { ...(listed ?? { address }), ...full }
+async function sitsIn(w: Window, worktree: string): Promise<boolean> {
+  for (const dir of [w.cwd, w.foreground?.cwd]) {
+    if (dir && existsSync(dir) && `${await realpath(dir)}/`.startsWith(`${worktree}/`)) return true
+  }
+  return false
+}
+
+async function verdictOn(named: string, s: Surroundings): Promise<Verdict> {
+  const full = (await terminalOf(named)) as Window | null
+  const address = full?.address ?? named
+  const window: Window = { ...(s.windows.find((x) => x.address === address) ?? { address }), ...full }
   const keep = (kept: string, worktree: string | null = null, ticketsSettled = false): Verdict => ({ window, kept, worktree, ticketsSettled })
   if (!full || window.state !== 'live') return keep('不是在跑的终端，或者 hc 读不到它')
   if (window.labels?.role === 'orchestrator') return keep('编排者')
@@ -169,7 +184,7 @@ async function verdictOn(address: string, s: Surroundings): Promise<Verdict> {
   if (child) return settled(`它起的 ${child.address} 还开着`)
   if (worktree) {
     for (const other of s.windows) {
-      if (other.address !== address && other.cwd && existsSync(other.cwd) && `${await realpath(other.cwd)}/`.startsWith(`${worktree}/`)) return settled(`worktree 里还有别的终端 ${other.address}`)
+      if (other.address !== address && (await sitsIn(other, worktree))) return settled(`worktree 里还有别的终端 ${other.address}`)
     }
     const undisposable = await worktreeNotDisposableElseNull(worktree, s.root)
     if (undisposable) return settled(undisposable)

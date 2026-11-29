@@ -149,6 +149,19 @@ it('retires a squash-merged worker whose remote branch is gone, by the head its 
   expect(willRetire((await retire([], { GH_MERGED_HEAD: head })).stdout, 't16')).toBe(true)
 })
 
+it('reads an empty Codex box under its placeholder, footer and all', async () => {
+  await worker('t19', 'codexbox', { screen: '做完了\n\n› Ask Codex to do anything\n\n  GPT · repo\n  ← for agents\n' })
+  expect(willRetire((await retire()).stdout, 't19')).toBe(true)
+})
+
+it('takes a worker by its name as by its address', async () => {
+  await worker('t18', 'named')
+  await file('t18', { ...JSON.parse(await readFile(join(terminals, 't18.json'), 'utf8')), address: 't18' })
+  await writeFile(join(terminals, 'named.json'), await readFile(join(terminals, 't18.json'), 'utf8'))
+  const r = await retire(['named'])
+  expect(willRetire(r.stdout, 't18'), r.stdout).toBe(true)
+})
+
 it('closes only the window when the worktree is already gone', async () => {
   const cwd = await worker('t17', 'gone')
   await git(repo, 'worktree', 'remove', cwd)
@@ -162,6 +175,8 @@ const KEPT: [string, object, (cwd: string, address: string, name: string) => Pro
   ['uncommitted changes', {}, (cwd) => writeFile(join(cwd, 'a.txt'), 'x'), '没提交'],
   ['a draft in the input box', { screen: '────\n❯ 等我想一下\n────\n' }, async () => {}, '输入框'],
   ['a draft under an empty first line', { screen: '────\n❯ \n  第二行\n────\n' }, async () => {}, '输入框'],
+  ['a draft under blank lines in the box', { screen: '────\n❯ \n\n  尚未发送的草稿\n────\n' }, async () => {}, '输入框'],
+  ['a Codex draft whose blank line looks like the footer gap', { screen: '› \n\n  尚未发送\n\n  GPT · repo\n' }, async () => {}, '输入框'],
   ['an input box nobody can see', { screen: 'compacting' }, async () => {}, '输入框'],
   ['a question on the screen', { screen: '❯ 1. Yes\n  2. No\n' }, async () => {}, '输入框'],
   ['a run in progress', { status: { state: 'working' } }, async () => {}, '在跑'],
@@ -173,6 +188,7 @@ const KEPT: [string, object, (cwd: string, address: string, name: string) => Pro
   ['a ticket it was dispatched and never claimed', {}, (_c, a, n) => ticketOf(n.toUpperCase(), a), '没认领'],
   ['a ticket waiting on the decision maker', {}, async (_c, a, n) => { const id = await ticketOf(n.toUpperCase(), a); await (await claimAs(id, profileOf(a))).block('要定', { kind: 'needs_input' }) }, '等决策者'],
   ['another live terminal in the same worktree', {}, (cwd, a) => file(`${a}x`, { cwd, argv: ['/bin/zsh', '-l'] }), '还有别的终端'],
+  ['another terminal that moved into its worktree later', {}, (cwd, a) => file(`${a}z`, { cwd: repo, argv: ['/bin/zsh', '-l'], foreground: { cwd } }), '还有别的终端'],
   ['a live terminal it started', {}, (_c, a) => file(`${a}y`, { cwd: tmp, parent: a, argv: ['python3', 'serve.py'] }), '它起的'],
 ]
 it.each(KEPT.map((k, i) => [...k, `t2${i}`] as const))('leaves a worker with %s, and says so', async (what, over, make, why, address) => {
