@@ -3,6 +3,7 @@ import { currentGithubAsk, githubAskIn, githubRepliesOf, HELD_FOR_A_GITHUB_ASK, 
 import { cardFromAGithubAsk } from './github-card.ts'
 import { syncStalledNote } from './github-sync-status.ts'
 import { join } from 'node:path'
+import { setImmediate as requestsWaitingToBeServed } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import type { board, BoardEventView, MessageView } from '@vercel/board'
 import { narrationOf, type Hold } from './narrate.ts'
@@ -20,7 +21,7 @@ const DONE_ALWAYS_SHOWN_LATEST = 12
 const DONE_ALSO_SHOWN_WITHIN = 24 * HOUR
 const DECISIONS_SHOWN_WITHIN_OPEN_OR_CLOSED = 48 * HOUR
 const NOTES_CARRIED_BY_A_PENDING_DECISION = 3
-const PAGE = 50
+const AS_MANY_AS_THE_BOARD_SCANS_FOR_ONE_PAGE = 500
 const HOLDS_THE_DECISION_MAKER_ANSWERS = new Set(['needs_input', 'awaiting_approval'])
 export const EVENTS_THAT_END_A_CLAIM = new Set(['task.claimed', 'task.released', 'task.blocked', 'task.completed', 'task.canceled', 'task.failed', 'task.expired'])
 
@@ -42,54 +43,83 @@ const data = (m: MessageView, name: string) =>
 export async function tasksOf(team: Team, channel?: string, state: 'all' | 'blocked' = 'all') {
   const out: MessageView[] = []
   for (let after: string | undefined; ; ) {
-    const page = await team.tasks.list({ channel, state, after, limit: PAGE })
+    const page = await team.tasks.list({ channel, state, after, limit: AS_MANY_AS_THE_BOARD_SCANS_FOR_ONE_PAGE })
     out.push(...page.tasks.map((t) => t.message))
-    if (page.tasks.length < PAGE) return out
+    if (page.tasks.length < AS_MANY_AS_THE_BOARD_SCANS_FOR_ONE_PAGE) return out
     after = page.cursor
+    await requestsWaitingToBeServed()
   }
 }
 
 type Reply = { message: MessageView; at: number; by: string }
 type History = { replies: Reply[]; holds: Hold[]; done: number | null; active: number }
+type Feed = { since: string; cursor: string; histories: Map<string, History>; seen: Set<string>; replyOf: Map<string, { h: History; reply: Reply }>; reading: Promise<void> }
+
+const EVERY_CHANNEL = ''
+const feedsOf = new WeakMap<Team, Map<string, Feed>>()
+
+function feedReachingBackTo(team: Team, channel: string, since: string): Feed {
+  const feeds = feedsOf.get(team) ?? new Map<string, Feed>()
+  feedsOf.set(team, feeds)
+  const kept = feeds.get(channel)
+  if (kept && Number(kept.since) <= Number(since)) return kept
+  const feed: Feed = { since, cursor: since, histories: new Map(), seen: new Set(), replyOf: new Map(), reading: Promise.resolve() }
+  feeds.set(channel, feed)
+  return feed
+}
+
+function takeIn(feed: Feed, e: BoardEventView) {
+  const p = e.payload as { id?: string; by?: { actor: string }; text?: string; set?: Record<string, string>; unset?: string[] }
+  const changed = p.id ? feed.replyOf.get(p.id) : undefined
+  if (changed && e.type === 'message.edited') changed.reply.message = { ...changed.reply.message, text: p.text ?? changed.reply.message.text }
+  if (changed && e.type === 'message.deleted') changed.h.replies = changed.h.replies.filter((r) => r !== changed.reply)
+  if (changed && e.type === 'labels.changed') {
+    const labels = Object.fromEntries(Object.entries({ ...changed.reply.message.labels, ...p.set }).filter(([name]) => !p.unset?.includes(name)))
+    changed.reply.message = { ...changed.reply.message, labels }
+  }
+  const at = secs(e.createdAt)
+  const m = e.message
+  const thread = e.type === 'message.posted' ? m?.re : p.id
+  if (!thread) return
+  const h = feed.histories.get(thread) ?? { replies: [], holds: [], done: null, active: 0 }
+  feed.histories.set(thread, h)
+  if (!movesOnlyTheLiveProgress(e)) h.active = Math.max(h.active, at)
+  if (e.type === 'message.posted' && m && !m.deleted && !feed.seen.has(m.id)) {
+    feed.seen.add(m.id)
+    const reply = { message: m, at, by: windowProfileElseName(p.by?.actor ?? '') }
+    h.replies.push(reply)
+    feed.replyOf.set(m.id, { h, reply })
+  }
+  const held = h.holds.at(-1)
+  if (EVENTS_THAT_END_A_CLAIM.has(e.type) && held?.to === null) held.to = Date.parse(e.createdAt) / 1000
+  if (e.type === 'task.claimed') h.holds.push({ by: windowProfileElseName(p.by!.actor), from: Date.parse(e.createdAt) / 1000, to: null })
+  if (e.type === 'task.completed') h.done = at
+}
+
+async function readOnToTheFeedsEnd(team: Team, channel: string | undefined, feed: Feed) {
+  for (;;) {
+    const { events, cursor } = await team.poll({ channel, after: feed.cursor })
+    const feedEndsWhereTheCursorStaysNotAtAnEmptyPage = cursor === feed.cursor
+    if (feedEndsWhereTheCursorStaysNotAtAnEmptyPage) return
+    feed.cursor = cursor
+    for (const e of events as BoardEventView[]) takeIn(feed, e)
+    await requestsWaitingToBeServed()
+  }
+}
 
 async function historiesFromTheFeedSinceTheOldestTask(team: Team, tasks: MessageView[], channel?: string) {
-  const out = new Map<string, History>(tasks.map((t) => [t.id, { replies: [], holds: [], done: null, active: secs(t.createdAt) }]))
-  if (!tasks.length) return out
-  const seen = new Set<string>()
-  const replyOf = new Map<string, { h: History; reply: Reply }>()
-  let after = tasks.reduce((a, t) => (Number(t.id) < Number(a) ? t.id : a), tasks[0]!.id)
-  for (;;) {
-    const { events, cursor } = await team.poll({ channel, after })
-    const feedEndsWhereTheCursorStaysNotAtAnEmptyPage = cursor === after
-    if (feedEndsWhereTheCursorStaysNotAtAnEmptyPage) return out
-    after = cursor
-    for (const e of events as BoardEventView[]) {
-      const p = e.payload as { id?: string; by?: { actor: string }; text?: string; set?: Record<string, string>; unset?: string[] }
-      const changed = p.id ? replyOf.get(p.id) : undefined
-      if (changed && e.type === 'message.edited') changed.reply.message = { ...changed.reply.message, text: p.text ?? changed.reply.message.text }
-      if (changed && e.type === 'message.deleted') changed.h.replies = changed.h.replies.filter((r) => r !== changed.reply)
-      if (changed && e.type === 'labels.changed') {
-        const labels = Object.fromEntries(Object.entries({ ...changed.reply.message.labels, ...p.set }).filter(([name]) => !p.unset?.includes(name)))
-        changed.reply.message = { ...changed.reply.message, labels }
-      }
-      const at = secs(e.createdAt)
-      const m = e.message
-      const thread = e.type === 'message.posted' ? m?.re : p.id
-      const h = thread ? out.get(thread) : undefined
-      if (!h) continue
-      if (!movesOnlyTheLiveProgress(e)) h.active = Math.max(h.active, at)
-      if (e.type === 'message.posted' && m && !m.deleted && !seen.has(m.id)) {
-        seen.add(m.id)
-        const reply = { message: m, at, by: windowProfileElseName(p.by?.actor ?? '') }
-        h.replies.push(reply)
-        replyOf.set(m.id, { h, reply })
-      }
-      const held = h.holds.at(-1)
-      if (EVENTS_THAT_END_A_CLAIM.has(e.type) && held?.to === null) held.to = Date.parse(e.createdAt) / 1000
-      if (e.type === 'task.claimed') h.holds.push({ by: windowProfileElseName(p.by!.actor), from: Date.parse(e.createdAt) / 1000, to: null })
-      if (e.type === 'task.completed') h.done = at
-    }
-  }
+  if (!tasks.length) return new Map<string, History>()
+  const oldest = tasks.reduce((a, t) => (Number(t.id) < Number(a) ? t.id : a), tasks[0]!.id)
+  const feed = feedReachingBackTo(team, channel ?? EVERY_CHANNEL, oldest)
+  const oneReaderAtATimeSoNoEventIsTakenInTwice = feed.reading.catch(() => {}).then(() => readOnToTheFeedsEnd(team, channel, feed))
+  feed.reading = oneReaderAtATimeSoNoEventIsTakenInTwice
+  await feed.reading
+  return new Map<string, History>(
+    tasks.map((t) => {
+      const h = feed.histories.get(t.id) ?? { replies: [], holds: [], done: null, active: 0 }
+      return [t.id, { ...h, replies: [...h.replies], holds: h.holds.map((hold) => ({ ...hold })), active: Math.max(h.active, secs(t.createdAt)) }]
+    }),
+  )
 }
 
 function completeCardElseNull(ask: DecisionCard | undefined) {

@@ -20,7 +20,7 @@ export const IMPACT_FORMAT = '<KR 名>=toward|away|hold'
 export const RESULT_FORMAT = `<KR 名>=<后值> 实测|预计，没有读数写 <KR 名>=${UNMEASURED}`
 const NUMBER = /^-?\d+(?:\.\d+)?%?$/
 const NO_OBJECTIVE_PURE_INFRASTRUCTURE = '无'
-const TASKS_PAGE = 50
+const TASKS_PAGE = 500
 const BOARD_ID_WIDTH_SO_LOG_INDEX_SORTS_AS_TEXT = 20
 const run = promisify(execFile)
 

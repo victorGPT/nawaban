@@ -31,6 +31,7 @@ const MAIN_SCREEN: Group[] = ['看', '写', '派']
 const MORE_SCREEN: Group[] = ['少用', '本机服务', '上游']
 const HELP_FLAGS = new Set(['--help', '-h'])
 const DOUBLE_WIDTH = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u
+const BACKGROUND_HOOK_GIVES_UP_AFTER_MS = 10_000
 const BOARD_RESTART_BACKOFF_MS = [500, 1000, 2000, 4000, 8000]
 
 function tokenOfServedBoardElseLetItsOwn401Answer(): string | undefined {
@@ -73,9 +74,14 @@ const misused = (usage: string) => {
   return MISUSE
 }
 
+const endingWhenTheBoardStalls = (run: Run): Run => (rest) => {
+  setTimeout(() => process.exit(1), BACKGROUND_HOOK_GIVES_UP_AFTER_MS).unref()
+  return run(rest)
+}
+
 const HOOKS: Record<string, Run> = {
-  renew: taskVerb('renew'),
-  progress: () => progress(async (session) => [...(await heldBy(session)), ...githubIssuesHeldBy(DIR, session)], DIR),
+  renew: endingWhenTheBoardStalls(taskVerb('renew')),
+  progress: endingWhenTheBoardStalls(() => progress(async (session) => [...(await heldBy(session)), ...githubIssuesHeldBy(DIR, session)], DIR)),
   guard: () => guard(board(), DIR),
   'gh-account': () => ghAccountGuard(DIR),
   'ask-guard': () => askGuard({ run: upstreamQuietly, team: board() }),
