@@ -442,6 +442,8 @@ type ReportsVia = { ref: string } | { name: string; orch: string }
 const checksLines = (checks: string[]) =>
   checks.length ? ['验收检查（nawaban merge 合并前用看板的 tasks run 在 PR head 上逐条跑，全过才合并并关票；有一条非 0 就拒合，票记 failed 和输出尾巴。先在本地跑过）：', ...checks.map((c) => `  ${c}`)] : []
 
+const SPEND_ROUND_TRIPS_LINE = '省往返：独立的只读调用一次发完；等结果用一次阻塞等待或完成通知，不隔几轮反复查同一状态，也不 sleep 后再查；先看清一条命令返回的字段再批量写'
+
 function briefReportingTo(via: ReportsVia, brief: string, accept: string, worktreeLine: string, firstSteps: string[] = [], checks: string[] = [], peers: string[] = []): string {
   const [task, reportLines] =
     'ref' in via
@@ -455,6 +457,7 @@ function briefReportingTo(via: ReportsVia, brief: string, accept: string, worktr
     ...peers,
     `验收：${accept}`,
     ...checksLines(checks),
+    SPEND_ROUND_TRIPS_LINE,
     '完成或受阻时只发下面一行，照抄其一，完成的填 PR 号。结论、实测输出、卡在哪、要谁做什么和中途进展都记在票上，不发给编排者（每条消息都会叫醒它）：',
     ...reportLines,
   ].join('\n')
