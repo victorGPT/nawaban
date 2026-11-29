@@ -71,7 +71,7 @@ const USAGE_NEXT = 'nawaban dispatch --help 看每个参数'
 type Args = { ref: string | undefined; name: string | undefined; brief: string; accept: string; checks: string[]; agent: Agent; model: string | undefined; to: string | undefined; fresh: boolean }
 type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null }
 type Worktree = { path: string; branch: string }
-type Terminal = { address: string; name?: string; state?: string; status?: { state?: string }; status_ms?: number; cwd?: string; foreground?: { cwd?: string; pid?: number }; argv?: string[]; labels?: Record<string, string> }
+export type Terminal = { address: string; name?: string; state?: string; status?: { state?: string }; status_ms?: number; cwd?: string; foreground?: { cwd?: string; pid?: number }; argv?: string[]; labels?: Record<string, string> }
 type Seat = { reuse: Terminal; task: MessageView; by: string | null; hint: string | null } | { reuse: null; passedOver: string[]; hint: string | null; overlaps: Overlap[] }
 
 export async function stdoutOrNullOnFailure(cmd: string, args: string[]): Promise<string | null> {
@@ -145,8 +145,10 @@ export const checksOf = (replies: MessageView[]): string[] => {
   return latest ? JSON.parse(latest.slice(CHECKS_NOTE.length)) : []
 }
 
-export const lastDispatchOf = (replies: MessageView[]) =>
-  replies.flatMap((r) => r.blocks.filter((b) => b.schema === 'nawaban-dispatch').map((b) => b.data as Dispatched)).at(-1)
+export const lastDispatchReplyOf = (replies: MessageView[]) =>
+  replies.flatMap((reply) => reply.blocks.filter((b) => b.schema === 'nawaban-dispatch').map((b) => ({ reply, dispatched: b.data as Dispatched }))).at(-1) ?? null
+
+export const lastDispatchOf = (replies: MessageView[]) => lastDispatchReplyOf(replies)?.dispatched
 
 async function stillLiveOrchestrator(address: string): Promise<boolean> {
   const t = await terminalOf(address)
@@ -303,7 +305,7 @@ async function filesOfTheMergedPullRequestFrom(root: string, branch: string): Pr
 
 const worktreeNameOf = (root: string, cwd: string) => basename(cwd).slice(basename(root).length + 1)
 
-const removedWorktreeOf = (root: string, cwd: string) => !existsSync(cwd) && dirname(cwd) === dirname(root) && basename(cwd).startsWith(`${basename(root)}-`)
+export const removedWorktreeOf = (root: string, cwd: string) => !existsSync(cwd) && dirname(cwd) === dirname(root) && basename(cwd).startsWith(`${basename(root)}-`)
 
 async function filesOnTheWorkersMind(root: string, cwd: string): Promise<string[]> {
   if (!existsSync(cwd)) return filesOfTheMergedPullRequestFrom(root, `wt/${worktreeNameOf(root, cwd)}`)
@@ -385,7 +387,9 @@ async function seatFor(c: Checked, a: Args): Promise<Seat> {
   if (a.to) {
     if (!c.task) throw new Refused('--to 把票指派给 worker 去领：不带票时去掉 --to，新开 worker', 2)
     const t = await terminalOf(a.to)
-    if (t?.state !== 'live' || !t.cwd || (await mainCheckoutRealPathOf(t.cwd)) !== c.root) throw new Refused(`--to ${a.to} 不是本仓库里活着的终端`)
+    if (t?.state !== 'live') throw new Refused(`--to ${a.to} 不是活着的终端`)
+    if (t.labels?.role === 'orchestrator') throw new Refused(`--to ${a.to} 是编排者：--to 只派给在跑的 worker`, 1, '去掉 --to 自动路由，或 --new 新开 worker')
+    if (!t.cwd || (await mainCheckoutRealPathOf(t.cwd)) !== c.root) throw new Refused(`--to ${a.to} 的 worktree 不属于 ${c.root}：${t.cwd ?? '没有 cwd'}`, 1, '去掉 --to 自动路由，或 --new 新开 worker')
     return { reuse: t, task: c.task, by: null, hint: null }
   }
   if (a.fresh || !c.task) return { reuse: null, passedOver: [], hint: null, overlaps: await workersTouching(c.root, splitByFileOrDirectory(c.root, a.brief).files) }
@@ -527,7 +531,7 @@ const MS_PER = { s: 1_000, m: 60_000, h: 3_600_000 } as const
 const LOOK_FOR_A_READY_TICKET_EVERY_MS = 15_000
 const GONE_BETWEEN_LISTING_AND_CLAIMING = [...NOTHING_TO_CLAIM, 'task_assigned', 'task_claimed', 'task_blocked', 'task_waiting', 'task_finished']
 
-function msOf(wait: string): number {
+export function msOf(wait: string): number {
   const [, n, unit] = DURATION.exec(wait) ?? []
   if (!n) throw new Refused(`--wait 要写成 30s、10m、1h 这样的时长，不是 ${wait}`, EXIT.misused)
   return Number(n) * MS_PER[unit as keyof typeof MS_PER]
@@ -581,7 +585,7 @@ export async function claimReady(wait: string | undefined, project: string | und
   return { done: `领到 ${row(task)}`, more: brief, json: { task, brief } }
 }
 
-const envReachingThisBoardWithoutToken = () => ENV_NAMING_THIS_BOARD_AND_CODEX_CONFIG_NOT_THE_BOARD_TOKEN.flatMap((k) => (process.env[k] ? [`${k}=${process.env[k]}`] : []))
+export const envReachingThisBoardWithoutToken = () => ENV_NAMING_THIS_BOARD_AND_CODEX_CONFIG_NOT_THE_BOARD_TOKEN.flatMap((k) => (process.env[k] ? [`${k}=${process.env[k]}`] : []))
 
 async function startWorkerElseRemoveWorktree(c: Checked, a: Args, wt: Worktree, brief: string): Promise<string> {
   const env = envReachingThisBoardWithoutToken()

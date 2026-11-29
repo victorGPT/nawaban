@@ -166,7 +166,7 @@ const list: Verb = async (argv) => {
 
 const REPLIES_PAGE = 500
 
-async function everyReplyOf(id: string): Promise<MessageView[]> {
+export async function everyReplyOf(id: string): Promise<MessageView[]> {
   const team = personOwningEveryTaskTheirProfilesMade()
   const out: MessageView[] = []
   for (let afterTheRootTheBoardPagesFromTheOldest = id; ; ) {
