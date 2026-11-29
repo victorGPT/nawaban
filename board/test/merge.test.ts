@@ -706,8 +706,11 @@ it('picks up after a merged PR on a rerun without merging again', async () => {
 it('refuses to merge in a repository with its own scripts/merge.sh, naming it, but finishes a PR that script already merged', async () => {
   const { id, worktree } = await workerOnItsOwnTicket('M-OWN', 't7o')
   await upstreamCommit('own merge script', 'scripts/merge.sh')
-  await git(worktree, 'fetch', '-q', 'origin', 'main')
   try {
+    const unreachable = await mergeAsTheWorker('M-OWN', 't7o', worktree, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${join(tmp, 'gone.git')}.insteadOf`, GIT_CONFIG_VALUE_0: join(tmp, 'origin.git') })
+    expect(unreachable.code).toBe(1)
+    expect(unreachable.stderr).toContain('git fetch origin main 失败')
+    expect(unreachable.gh).not.toMatch(/^pr merge/m)
     const r = await mergeAsTheWorker('M-OWN', 't7o', worktree)
     expect(r.code).toBe(1)
     expect(r.stderr).toMatchInlineSnapshot(`

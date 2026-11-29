@@ -400,6 +400,8 @@ async function theOneTicketOfThisProjectThePullRequestNames(pr: PullRequest, roo
 }
 
 async function refuseWhereTheRepositoryHasItsOwnMergeScript(pr: PullRequest, task: MessageView) {
+  const stale = await failureElseNull('git', ['fetch', '-q', 'origin', 'main'])
+  if (stale) throw new Refused(`拒合 PR #${pr.number}：git fetch origin main 失败，核不了仓库有没有自己的合并脚本：${stale}`, EXIT.refused, `修好后重跑 nawaban merge ${pr.number}`)
   const script = await ownMergeScriptOf(process.cwd())
   if (script) throw new Refused(`拒合 PR #${pr.number}：这个仓库用 ${script} 合并，nawaban merge 不跑它的闸`, EXIT.refused, `跑 ${script} ${pr.number}，合完 ${finishAfterOwnScript(task.labels.key ?? task.id)}`)
 }
