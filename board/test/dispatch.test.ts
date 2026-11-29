@@ -434,11 +434,21 @@ it.each([
   expect(existsSync(join(tmp, `repo-${prefix.toLowerCase()}-b`))).toBe(true)
 })
 
+it('refuses --to an orchestrator, saying --to is for workers, and starts nothing', async () => {
+  await newTask('D-TO-ORCH')
+  await mkdir(join(tmp, 'workers'), { recursive: true })
+  await writeFile(join(tmp, 'workers', 'to2.json'), JSON.stringify({ state: 'live', cwd: repo, labels: { role: 'orchestrator' } }))
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-TO-ORCH', '--to', 'to2', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })
+  expect(r.code).toBe(1)
+  expect(r.stderr).toContain('--to to2 是编排者')
+  expect(r.hc).not.toMatch(/^(run|send)/m)
+})
+
 it('refuses --to a terminal outside this repository, and starts nothing', async () => {
   await newTask('D-TO')
   const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-TO', '--to', 'tnowhere', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })
   expect(r.code).toBe(1)
-  expect(r.stderr).toContain('--to tnowhere 不是本仓库里活着的终端')
+  expect(r.stderr).toContain('--to tnowhere 不是活着的终端')
   expect(r.hc).not.toMatch(/^(run|send)/m)
 })
 
