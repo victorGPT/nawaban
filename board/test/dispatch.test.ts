@@ -866,8 +866,10 @@ it('briefs a ticket of a repository with scripts/merge.sh to merge with it, and 
   expect(inNawaban).not.toContain('merge.sh')
 })
 
-it('prints the same merge command on claim --ready in a worktree of a repository with scripts/merge.sh', async () => {
+it('prints the same merge command on claim --ready in a worktree whose origin/main is older than the scripts/merge.sh there', async () => {
   await roubaoCarriesItsOwnMergeScript()
+  const beforeTheScript = (await git(roubao, 'rev-list', '--max-parents=0', 'HEAD')).stdout.trim()
+  await git(roubao, 'update-ref', 'refs/remotes/origin/main', beforeTheScript)
   expect((await nawabanInTheRepositoryAsWindowAaaa1111('create', ['RB-NEXT', '--priority', 'P2', '--title', 'next', '--project', 'roubao-ready'], {})).code).toBe(0)
   const r = await nawabanInTheRepositoryAsWindowAaaa1111('claim', ['--ready', '--project', 'roubao-ready'], {}, roubao)
   expect(r.code).toBe(0)

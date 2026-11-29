@@ -592,6 +592,7 @@ export async function pickupBrief(task: MessageView, worktree: string): Promise<
   const declareFirst = `这张已替你认领，但认领时没登记 KR 影响：先跑 nawaban event ${ref} impact --o "<O 名>" --kr "<KR>=toward|away|hold"（纯基础设施写 --o 无），不然 merge 会拦`
   const root = await mainCheckoutRealPathOf(worktree)
   const others = root ? (await workersTouching(root, splitByFileOrDirectory(root, brief).files)).filter((o) => o.t.address !== process.env.HC_TERMINAL_ID) : []
+  await stdoutOrNullOnFailure('git', ['-C', worktree, 'fetch', '-q', 'origin', 'main'])
   const ownScript = await ownMergeScriptOf(worktree).catch(() => null)
   return briefReportingTo({ ref }, brief, accept, reusedWorktreeLine({ path: worktree, branch: `wt/${ref.toLowerCase()}` }, mergeLineOf(ref, ownScript)), ownScript, [declareFirst], checksOf(replies), await peersLines(task.channel, others))
 }
