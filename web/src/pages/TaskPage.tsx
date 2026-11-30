@@ -9,6 +9,8 @@ import { EmptyLine } from '../components/EmptyLine'
 import { Facts } from '../components/Facts'
 import { Lamp } from '../components/Lamp'
 import { PageHead } from '../components/PageHead'
+import { Reading } from '../components/Reading'
+import type { Failure } from '../trouble'
 import { Prose } from '../components/Prose'
 import { QuietLink } from '../components/QuietLink'
 import { Timeline } from '../components/Timeline'
@@ -31,9 +33,9 @@ const rowOf = (row: Row, waiting: string | null) => ({
   owner: row.kind === 'decision' && row.by === 'owner',
 })
 
-export function TaskPage(props: { id: string; project: string; changes: number }) {
+export function TaskPage(props: { id: string; project: string; changes: number; onRetry: () => void }) {
   const [fetched, setFetched] = createSignal<{ of: string; detail: Detail; board: Board | null } | null>(null)
-  const [failure, setFailure] = createSignal('')
+  const [failure, setFailure] = createSignal<Failure | null>(null)
   const [everything, setEverything] = createSignal(false)
   let reads = 0
   createEffect(
@@ -41,8 +43,8 @@ export function TaskPage(props: { id: string; project: string; changes: number }
     ({ id, p }) => {
       const mine = ++reads
       Promise.all([read<Detail>('task/' + encodeURIComponent(id) + inProject(p)), read<Board>('board' + inProject(p)).catch(() => null)]).then(
-        ([detail, board]) => mine === reads && (setFetched({ of: id, detail, board }), setFailure('')),
-        (e: Error) => mine === reads && setFailure(e.message),
+        ([detail, board]) => mine === reads && (setFetched({ of: id, detail, board }), setFailure(null)),
+        (e: Failure) => mine === reads && setFailure(e),
       )
     },
   )
@@ -53,7 +55,7 @@ export function TaskPage(props: { id: string; project: string; changes: number }
   })
   return (
     <Device label="任务详情" layout="narrow">
-      <Show when={view()} fallback={<EmptyLine error={!!failure()}>{failure() || W.loading}</EmptyLine>}>
+      <Show when={view()} fallback={<Reading of={props.id} failure={failure()} onRetry={props.onRetry} />}>
         {(s) => {
           const v = () => s().v
           const f = () => s().v.facts

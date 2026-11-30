@@ -110,6 +110,13 @@ button {
 [data-empty-line] { margin: 8px 6px; font-size: 14px; color: var(--quiet); }
 [data-empty-line][data-error] { color: var(--key-color); overflow-wrap: anywhere; }
 
+[data-reading] { grid-column: 1 / -1; display: grid; place-items: center; min-height: 72dvh; font-family: var(--read); color: var(--text); }
+[data-app] > [data-reading] { min-height: calc(100dvh - 128px); }
+[data-trouble] { display: grid; gap: 10px; justify-items: center; width: min(420px, 100%); padding: 26px 24px 24px; border-radius: 20px; background: linear-gradient(#fdfdfc, #f4f4f1); box-shadow: var(--soft-rest); text-align: center; }
+[data-trouble] h2 { margin: 0; font: 600 20px/1.4 var(--read); color: var(--ink); }
+[data-trouble] h2 > [data-lamp] { margin-right: 6px; vertical-align: middle; }
+[data-trouble] p { margin: 0 0 8px; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+
 [data-task-board] { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: start; }
 [data-task-column] { display: grid; gap: 10px; min-width: 0; }
 [data-task-column] > header { display: flex; align-items: center; gap: 8px; padding: 0 6px; font-size: 14px; font-weight: 500; color: var(--ink); }

@@ -14,6 +14,8 @@ import { InboxList } from '../components/InboxList'
 import { InboxRow } from '../components/InboxRow'
 import { ListPane } from '../components/ListPane'
 import { PageHead } from '../components/PageHead'
+import { Reading } from '../components/Reading'
+import { troubleOf, type Failure } from '../trouble'
 import { ProjectPicker } from '../components/ProjectPicker'
 import { Prose } from '../components/Prose'
 import { Question } from '../components/Question'
@@ -22,7 +24,7 @@ import { Recommendation } from '../components/Recommendation'
 import { StatusLine } from '../components/StatusLine'
 import { TextField } from '../components/TextField'
 
-type ProjectRead = { name: string; at: number; board: WaitingBoard | null; failure: string; okr: WaitingOkr | null; answers: WebAnswer[]; details: Record<string, Detail> }
+type ProjectRead = { name: string; at: number; board: WaitingBoard | null; failure: string; refused: Failure | null; okr: WaitingOkr | null; answers: WebAnswer[]; details: Record<string, Detail> }
 
 const NARROW = '(max-width: 760px)'
 const NO_CARD_KR = /^\s*无/
@@ -30,13 +32,13 @@ const NO_CARD_KR = /^\s*无/
 async function readProject(name: string): Promise<ProjectRead> {
   const q = inProject(name)
   const [board, okr, answers] = await Promise.all([
-    read<WaitingBoard>('board' + q).then((b) => [b, ''] as const, (e: Error) => [null, name + '：' + e.message] as const),
+    read<WaitingBoard>('board' + q).then((b) => [b, null] as const, (e: Failure) => [null, e] as const),
     read<WaitingOkr>('okr' + q).catch(() => null),
     read<{ answers: WebAnswer[] }>('answers' + q).then((b) => b.answers, () => [] as WebAnswer[]),
   ])
   const held = waitingItems([{ name, board: board[0], okr: null, asked: {} }])
   const fetched = await Promise.all(held.map((w) => read<Detail>('task/' + encodeURIComponent(w.id) + q).then((d) => [w.id, d] as const, () => null)))
-  return { name, at: nowInSeconds(), board: board[0], failure: board[1], okr, answers, details: Object.fromEntries(fetched.filter((x) => x !== null)) }
+  return { name, at: nowInSeconds(), board: board[0], failure: board[1] ? name + '：' + board[1].message : '', refused: board[1], okr, answers, details: Object.fromEntries(fetched.filter((x) => x !== null)) }
 }
 
 export function DecidePage(props: { projects: string[]; changes: number }) {
@@ -46,6 +48,7 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
   const [selected, setSelected] = createSignal('')
   const [detailOpen, setDetailOpen] = createSignal(false)
   let inFlight = false
+  let round = 0
   let wanted: string[] | null = null
   const landed = (r: ProjectRead) => {
     setReads((all) => ({ ...all, [r.name]: r }))
@@ -55,9 +58,11 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
     wanted = names
     if (inFlight) return
     inFlight = true
+    const mine = ++round
     const asked = wanted
     wanted = null
-    Promise.all(asked.map((name) => readProject(name).then(landed))).finally(() => {
+    Promise.all(asked.map((name) => readProject(name).then((r) => mine === round && landed(r)))).finally(() => {
+      if (mine !== round) return
       inFlight = false
       if (wanted) readOnceAtATimeKeepingOnlyTheLatestAsk(wanted)
     })
@@ -79,11 +84,18 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
       pending: props.projects.filter((name) => !reads()[name]),
     }
   })
+  const inScopeOfThePage = (name: string) => scope() === ALL_PROJECTS || name === scope()
+  const boardTrouble = () => props.projects.filter(inScopeOfThePage).map((name) => reads()[name]?.refused ?? null).find((refused) => troubleOf(refused, false)) ?? null
+  const readAgainWithoutAwaitingTheLast = () => {
+    inFlight = false
+    readOnceAtATimeKeepingOnlyTheLatestAsk(props.projects)
+  }
   const items = createMemo(() => inScope(reading()?.items ?? [], scope()))
   const stillReading = () => {
-    const pending = (reading()?.pending ?? []).filter((name) => scope() === ALL_PROJECTS || name === scope())
+    const pending = (reading()?.pending ?? []).filter(inScopeOfThePage)
     return pending.length ? '还在读 ' + pending.join('、') : null
   }
+  const nothingToSayYet = () => !reading() || !!stillReading() || !!boardTrouble()
   const many = () => scope() === ALL_PROJECTS && props.projects.length > 1
   const chosen = () => items().find((w) => waitingKey(w) === selected()) ?? items()[0]
   const answerOf = (w: Waiting) => handed()[detailKey(w)] ?? reading()?.answers[waitingKey(w)] ?? null
@@ -96,46 +108,45 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
   const picker = () => <ProjectPicker value={scope()} choices={projectChoices(props.projects, true)} onPick={setScope} />
   return (
     <Device label="待决" layout="split" detail={detailOpen()}>
-      <Show when={reading()} fallback={<EmptyLine>读取中…</EmptyLine>}>
-        <Show
-          when={items().length}
-          fallback={
-            <ListPane>
-              <PageHead title={stillReading() ? '读取中…' : '没有要你定的'} meta={stillReading()}>{picker()}</PageHead>
-              <For each={reading()!.failures}>{(f) => <EmptyLine error>{f}</EmptyLine>}</For>
-            </ListPane>
-          }
-        >
+      <Show
+        when={items().length}
+        fallback={
           <ListPane>
-            <PageHead title={<><b>{items().length}</b> 件等你定</>} meta={stillReading()}>{picker()}</PageHead>
-            <InboxList
-              label="等你定的事"
-              value={chosen() ? waitingKey(chosen()!) : ''}
-              onPick={setSelected}
-            >
-              <For each={items()}>{(w) => <InboxRow value={waitingKey(w)} title={w.question} meta={rowMeta(w)} tone={answerOf(w) ? 'done' : 'wait'} onOpen={() => matchMedia(NARROW).matches && setDetailOpen(true)} />}</For>
-            </InboxList>
-            <For each={reading()!.failures}>{(f) => <EmptyLine error>{f}</EmptyLine>}</For>
+            <PageHead title={nothingToSayYet() ? '待决' : '没有要你定的'} meta={stillReading()}>{picker()}</PageHead>
+            <Show when={nothingToSayYet()}><Reading failure={boardTrouble()} onRetry={readAgainWithoutAwaitingTheLast} /></Show>
+            <For each={reading()?.failures ?? []}>{(f) => <EmptyLine error>{f}</EmptyLine>}</For>
           </ListPane>
-          <For each={chosen() ? [detailKey(chosen()!)] : []}>
-            {(key) => (
-              <Show when={items().find((w) => detailKey(w) === key)}>
-                {(w) => (
-                  <WaitingDetail
-                    item={w()}
-                    detail={reading()!.details[waitingKey(w())] ?? null}
-                    answer={answerOf(w())}
-                    many={many()}
-                    now={now()}
-                    onAnswered={(a) => setHanded((all) => ({ ...all, [key]: a }))}
-                    onBack={() => setDetailOpen(false)}
-                  />
-                )}
-              </Show>
+        }
+      >
+        <ListPane>
+          <PageHead title={<><b>{items().length}</b> 件等你定</>} meta={stillReading()}>{picker()}</PageHead>
+          <InboxList
+            label="等你定的事"
+            value={chosen() ? waitingKey(chosen()!) : ''}
+            onPick={setSelected}
+          >
+            <For each={items()}>{(w) => <InboxRow value={waitingKey(w)} title={w.question} meta={rowMeta(w)} tone={answerOf(w) ? 'done' : 'wait'} onOpen={() => matchMedia(NARROW).matches && setDetailOpen(true)} />}</For>
+          </InboxList>
+          <For each={reading()!.failures}>{(f) => <EmptyLine error>{f}</EmptyLine>}</For>
+        </ListPane>
+        <For each={chosen() ? [detailKey(chosen()!)] : []}>
+          {(key) => (
+            <Show when={items().find((w) => detailKey(w) === key)}>
+              {(w) => (
+                <WaitingDetail
+                  item={w()}
+                  detail={reading()!.details[waitingKey(w())] ?? null}
+                  answer={answerOf(w())}
+                  many={many()}
+                  now={now()}
+                  onAnswered={(a) => setHanded((all) => ({ ...all, [key]: a }))}
+                  onBack={() => setDetailOpen(false)}
+                />
+              )}
+            </Show>
             )}
           </For>
         </Show>
-      </Show>
     </Device>
   )
 }
