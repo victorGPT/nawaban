@@ -84,18 +84,15 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
       pending: props.projects.filter((name) => !reads()[name]),
     }
   })
-  const nothingButRefusals = () => {
-    const landed = props.projects.map((name) => reads()[name])
-    const nothingToShow = !reading()?.items.length && landed.every((p) => p && troubleOf(p.refused, false))
-    return nothingToShow ? (landed[0]?.refused ?? null) : null
-  }
+  const inScopeOfThePage = (name: string) => scope() === ALL_PROJECTS || name === scope()
+  const boardTrouble = () => props.projects.filter(inScopeOfThePage).map((name) => reads()[name]?.refused ?? null).find((refused) => troubleOf(refused, false)) ?? null
   const readAgainWithoutAwaitingTheLast = () => {
     inFlight = false
     readOnceAtATimeKeepingOnlyTheLatestAsk(props.projects)
   }
   const items = createMemo(() => inScope(reading()?.items ?? [], scope()))
   const stillReading = () => {
-    const pending = (reading()?.pending ?? []).filter((name) => scope() === ALL_PROJECTS || name === scope())
+    const pending = (reading()?.pending ?? []).filter(inScopeOfThePage)
     return pending.length ? '还在读 ' + pending.join('、') : null
   }
   const many = () => scope() === ALL_PROJECTS && props.projects.length > 1
@@ -110,13 +107,13 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
   const picker = () => <ProjectPicker value={scope()} choices={projectChoices(props.projects, true)} onPick={setScope} />
   return (
     <Device label="待决" layout="split" detail={detailOpen()}>
-      <Show when={reading() && !nothingButRefusals()} fallback={<Reading failure={nothingButRefusals()} onRetry={readAgainWithoutAwaitingTheLast} />}>
+      <Show when={reading()} fallback={<Reading onRetry={readAgainWithoutAwaitingTheLast} />}>
         <Show
           when={items().length}
           fallback={
             <ListPane>
-              <PageHead title={stillReading() ? '待决' : '没有要你定的'} meta={stillReading()}>{picker()}</PageHead>
-              <Show when={stillReading()}><Reading onRetry={readAgainWithoutAwaitingTheLast} /></Show>
+              <PageHead title={stillReading() || boardTrouble() ? '待决' : '没有要你定的'} meta={stillReading()}>{picker()}</PageHead>
+              <Show when={stillReading() || boardTrouble()}><Reading failure={boardTrouble()} onRetry={readAgainWithoutAwaitingTheLast} /></Show>
               <For each={reading()!.failures}>{(f) => <EmptyLine error>{f}</EmptyLine>}</For>
             </ListPane>
           }
