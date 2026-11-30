@@ -143,6 +143,12 @@ it.each([
   expect((await team.thread(id)).replies[0]!.blocks[0]!.data).toEqual(data)
 })
 
+it('keeps the labels a decision quotes inside one of its lines', async () => {
+  const id = await newTask()
+  expect((await nawaban('event', id, 'decision', '背景：统一模板\n决定：保留模板中的 背景：、决定： 字段\n否决方案：删除模板')).code).toBe(0)
+  expect((await team.thread(id)).replies[0]!.blocks[0]!.data).toMatchObject({ verdict: '保留模板中的 背景：、决定： 字段' })
+})
+
 it('still refuses a decision that gives no 背景', async () => {
   const none = await nawaban('event', await newTask(), 'decision', '决定：y')
   expect([none.code, none.err]).toEqual([1, expect.stringContaining('decision 正文缺 背景')])
