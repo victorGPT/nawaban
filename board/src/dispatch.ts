@@ -65,8 +65,8 @@ const USAGE = `用法：nawaban dispatch <票 | --name <worker> --brief "<目标
 const USAGE_NEXT = 'nawaban dispatch --help 看每个参数'
 
 type Args = { ref: string | undefined; name: string | undefined; brief: string; accept: string; checks: string[]; agent: Agent; model: string | undefined; to: string | undefined }
-type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null; body: string }
-type Worktree = { path: string; branch: string }
+type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null; body: string; before: Before | null }
+type Worktree = { path: string; branch: string; branchIsNew: boolean }
 export type Terminal = { address: string; name?: string; state?: string; status?: { state?: string }; status_ms?: number; cwd?: string; foreground?: { cwd?: string; pid?: number }; argv?: string[]; labels?: Record<string, string> }
 
 export async function stdoutOrNullOnFailure(cmd: string, args: string[]): Promise<string | null> {
@@ -198,12 +198,14 @@ async function refuseBeforeAnythingStarts(a: Args): Promise<Checked> {
   if (!root) throw new Refused('dispatch 要在 worker 改的那个 git 仓库里跑')
   const orch = await orchestratorFor(here ?? root)
   if (!orch) throw new Refused('没有活着的编排者收回报', 1, '在本仓库的编排者终端里跑，或给它打上 role=orchestrator 标签')
-  const name = a.name ?? (a.to ? a.ref!.toLowerCase() : await firstNameWithNoWorktreeOrBranch(root, a.ref!.toLowerCase()))
-  const who = a.ref ?? name
-  if (!WORKER_NAME.test(a.name ?? a.ref!.toLowerCase())) throw new Refused(`--name 只收 1 到 ${WORKER_NAME_CHARS} 个 a-z 0-9 - _：${a.name ?? a.ref!.toLowerCase()}`, 2)
+  const base = a.name ?? a.ref!.toLowerCase()
+  if (!WORKER_NAME.test(base)) throw new Refused(`--name 只收 1 到 ${WORKER_NAME_CHARS} 个 a-z 0-9 - _：${base}`, 2)
+  const who = a.ref ?? base
   const body = task ? await bodyOf(task, root) : ''
   if (task && !saysWhatCountsAsDone(body)) throw new Refused(`${a.ref} 的正文没有完成标准`, 1, `在${issueOf(task) ? ' issue ' : '票'}正文加一节「## 验收」（或 Acceptance criteria、完成标准、完成），下面逐条写怎样算做完`)
-  return { as, task, root, orch, name, who, lane: task ? await laneOf(task) : null, body }
+  const before = task && !a.to ? await beforeThisDispatch(task, root) : null
+  const name = a.name || a.to ? base : await firstNameFree(root, base, before?.takeover ?? null)
+  return { as, task, root, orch, name, who, lane: task ? await laneOf(task) : null, body, before }
 }
 
 const CRITERIA_UNDER_A_HEADING = /^ {0,3}(#{1,6})[ \t]+(?:acceptance criteria|验收|完成标准|完成)[ \t#]*$(?:\s+\1#+(?:[ \t].*)?$)*\s+(?!#{1,6}(?:[ \t]|$))\S/im
@@ -312,11 +314,6 @@ async function runningWorkerAt(to: string, c: Checked): Promise<Terminal> {
   return t
 }
 
-async function refOfBranchElseNull(root: string, branch: string): Promise<string | null> {
-  for (const ref of [branch, `origin/${branch}`]) if (await stdoutOrNullOnFailure('git', ['-C', root, 'rev-parse', '--verify', '-q', ref])) return ref
-  return null
-}
-
 const worktreePathOf = (root: string, name: string) => `${dirname(root)}/${basename(root)}-${name}`
 
 export const REDISPATCH_SUFFIX = /_r\d+$/
@@ -328,25 +325,69 @@ const terminalNameOf = (worker: string) => {
 
 export const ticketKeyed = (name: string) => resolve(name.toUpperCase()).catch(() => null)
 
-async function firstNameWithNoWorktreeOrBranch(root: string, base: string): Promise<string> {
+const refElseNull = (root: string, ref: string) => stdoutOrNullOnFailure('git', ['-C', root, 'rev-parse', '--verify', '-q', ref])
+
+async function firstNameFree(root: string, base: string, t: Takeover | null): Promise<string> {
+  const left = t && !t.standsAt ? t.branch.slice('wt/'.length) : null
+  if (left && !existsSync(worktreePathOf(root, left))) return left
   for (let n = 1; ; n++) {
     const name = n === 1 ? base : `${base}_r${n}`
     if (n > 1 && (await ticketKeyed(name))) continue
-    if (!existsSync(worktreePathOf(root, name)) && !(await refOfBranchElseNull(root, `wt/${name}`))) return name
+    if (!existsSync(worktreePathOf(root, name)) && !(await refElseNull(root, `refs/heads/wt/${name}`)) && !(await refElseNull(root, `refs/remotes/origin/wt/${name}`))) return name
   }
 }
 
-async function worktreeOffOriginMain(root: string, name: string): Promise<Worktree> {
+type PullRequestOfBranch = { number: string; state: string }
+type Takeover = { branch: string; start: string; published: string | null; pr: PullRequestOfBranch | null; standsAt: string | null }
+type Before = { takeover: Takeover | null; lines: string[]; alive: string | null }
+
+const thisAndTheEarlierBranchesOf = (branch: string) => {
+  const n = Number(REDISPATCH_SUFFIX.exec(branch)?.[0].slice('_r'.length) ?? 1)
+  const first = branch.replace(REDISPATCH_SUFFIX, '')
+  return [...Array.from({ length: n - 1 }, (_, i) => `${first}_r${n - i}`), first]
+}
+
+async function pullRequestFrom(root: string, branches: string[]): Promise<PullRequestOfBranch | null> {
+  for (const branch of branches) {
+    const said = (await ghInRepositoryElseNull(root, ['pr', 'list', '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state', '--jq', '.[0] // empty | "\\(.number) \\(.state)"']))?.trim()
+    const [number, state] = said?.split(' ') ?? []
+    if (number && state) return { number, state }
+  }
+  return null
+}
+
+async function worktreeStandingOn(root: string, branch: string): Promise<string | null> {
+  const listed = (await stdoutOrNullOnFailure('git', ['-C', root, 'worktree', 'list', '--porcelain'])) ?? ''
+  const path = listed.split('\n\n').find((w) => w.split('\n').includes(`branch refs/heads/${branch}`))?.split('\n')[0]!.slice('worktree '.length)
+  return path && existsSync(path) ? path : null
+}
+
+async function takeoverOf(root: string, branch: string): Promise<Takeover | null> {
+  const branches = thisAndTheEarlierBranchesOf(branch)
+  const onOrigin = ((await stdoutOrNullOnFailure('git', ['-C', root, 'ls-remote', 'origin', ...branches.map((b) => `refs/heads/${b}`)])) ?? '').split('\n').map((l) => l.split('\t')[1])
+  const published = branches.find((b) => onOrigin.includes(`refs/heads/${b}`)) ?? null
+  const local = await refElseNull(root, `refs/heads/${branch}`)
+  if (!published && !local) return null
+  const origin = published && `origin/${published}`
+  if (published) await stdoutOrNullOnFailure('git', ['-C', root, 'fetch', '-q', 'origin', `+refs/heads/${published}:refs/remotes/origin/${published}`])
+  const originIsAhead = !!origin && (!local || (await stdoutOrNullOnFailure('git', ['-C', root, 'merge-base', '--is-ancestor', branch, origin])) !== null)
+  return { branch: local ? branch : published!, start: originIsAhead ? origin : branch, published, pr: await pullRequestFrom(root, published ? [published] : branches), standsAt: await worktreeStandingOn(root, branch) }
+}
+
+async function worktreeFor(root: string, name: string, t: Takeover | null): Promise<Worktree> {
   const path = worktreePathOf(root, name)
   const branch = `wt/${name}`
-  for (const args of [['fetch', '-q', 'origin', 'main'], ['worktree', 'add', '-q', '-b', branch, path, 'origin/main']]) {
+  const branchIsNew = !(t?.branch === branch && (await refElseNull(root, `refs/heads/${branch}`)))
+  const add = branchIsNew ? ['worktree', 'add', '-q', '--no-track', '-b', branch, path, t?.start ?? 'origin/main'] : ['worktree', 'add', '-q', path, branch]
+  for (const args of [['fetch', '-q', 'origin', 'main'], ...(branchIsNew ? [] : [['worktree', 'prune']]), add]) {
     try {
       await exec('git', ['-C', root, ...args])
     } catch (error) {
       throw new Refused(`git ${args[0]} 失败：${String((error as { stderr?: string }).stderr ?? error).trim()}`)
     }
   }
-  return { path, branch }
+  if (!branchIsNew) await stdoutOrNullOnFailure('git', ['-C', path, 'merge', '-q', '--ff-only', t!.start])
+  return { path, branch, branchIsNew }
 }
 
 const MERGE_LINE = `收尾：验收没说不合并时，PR 的 CI 绿、评论里贴了带 head sha 的「Codex review：无挡…」之后，跑 nawaban merge <PR 号>：它合并、关票、收掉 worktree 和终端。票登记了 KR 时，merge 带上 --kr "<KR>=<后值> 实测|预计"`
@@ -368,10 +409,10 @@ const mergeLineOf = (ref: string, ownScript: string | null) =>
     ? `收尾：验收没说不合并时，PR 过了仓库文档（如 docs/agents/review.md）要的评审之后，跑 ${ownScript} <PR 号>，拒合就照它打印的修法补，不用 nawaban merge。合完 ${finishAfterOwnScript(ref)}（票登记了 KR 时，close 带上 --kr "<KR>=<后值> 实测|预计"）`
     : MERGE_LINE
 
-const freshWorktreeLine = (wt: Worktree, merge: string) =>
-  `worktree：${wt.path}（分支 ${wt.branch}，已从 origin/main 拉好；只在这里改，只在 ${wt.branch} 上提交和开 PR，不另开分支）。${merge}`
+const freshWorktreeLine = (wt: Worktree, t: Takeover | null, merge: string) =>
+  `worktree：${wt.path}（分支 ${wt.branch}，${t ? `从 ${t.start} 接着原票的提交，推用 git push origin HEAD:${t.published ?? wt.branch}，${t.pr?.state === 'OPEN' ? `接着用 PR #${t.pr.number}，不另开` : '没有开着的 PR，自己开'}` : '已从 origin/main 拉好'}；只在这里改，只在 ${wt.branch} 上提交${t ? '' : '和开 PR'}，不另开分支）。${merge}`
 
-const reusedWorktreeLine = (wt: Worktree, merge: string) =>
+const reusedWorktreeLine = (wt: Pick<Worktree, 'path' | 'branch'>, merge: string) =>
   `worktree：接着用 ${wt.path}，先 git fetch origin main && git switch -c ${wt.branch} origin/main，只在这个分支上改、提交和开 PR，不另开分支。${merge}`
 
 const INSTALLED_PLUGINS = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'plugins', 'installed_plugins.json')
@@ -395,19 +436,29 @@ const KICKOFF_OVERRIDES_WORKER_RULES = 'worker.md 和这份派单冲突时以派
 const REPORT_CHARS_AT_MOST_KEEPING_THE_LATEST = 2000
 const BOOKKEEPING_NOTE = /^\s*(?:(?:coord|impact|lane|triage|retire):|派发|验收检查：|巡检：)/
 
-async function previousWorkerLines(task: MessageView, root: string): Promise<string[]> {
+const oldWorkerAlive = (terminal: string) => `旧 worker hc ${terminal} 还活着，它的工作树没动：让它停手，别再推同一个分支`
+
+async function beforeThisDispatch(task: MessageView, root: string): Promise<Before> {
   const replies = (await everyReplyOf(task.id)).filter((r) => !r.deleted)
   const last = lastDispatchReplyOf(replies)
-  if (!last) return []
-  const { reply, dispatched } = last
-  const since = replies.slice(replies.indexOf(reply) + 1)
-  const takenByARunningWorker = since.some((r) => r.text.startsWith(BRIEF_NOTE))
-  const branch = `wt/${takenByARunningWorker ? key(task).toLowerCase() : dispatched.worker}`
-  const ref = await refOfBranchElseNull(root, branch)
+  const since = last ? replies.slice(replies.indexOf(last.reply) + 1) : []
+  const ownBranch = `wt/${key(task).toLowerCase()}`
+  const branch = last && !since.some((r) => r.text.startsWith(BRIEF_NOTE)) ? `wt/${last.dispatched.worker}` : ownBranch
+  const left = await takeoverOf(root, branch)
+  const merged = left?.pr?.state === 'MERGED' ? left.pr : null
+  const takeover = merged ? null : left
+  const terminal = last?.dispatched.terminal
+  const alive = terminal && (await terminalOf(terminal))?.state === 'live' ? terminal : null
+  const dirty = left?.standsAt && (await stdoutOrNullOnFailure('git', ['-C', left.standsAt, 'status', '--porcelain']))?.trim()
   const reports = since.filter((r) => !r.blocks.length && !BOOKKEEPING_NOTE.test(r.text)).map((r) => r.text)
-  const takeOver = ref ? `分支 ${ref}：要它的改动就 git merge ${ref}，旧 PR 在新 PR 开好后关掉` : `分支 ${branch} 已不在`
-  const head = `上一个 worker：${dispatched.worker}（hc ${dispatched.terminal}），${takeOver}。`
-  return reports.length ? [`${head}派它之后票上的报告和指示（最新的在最后）：`, reports.join('\n').slice(-REPORT_CHARS_AT_MOST_KEEPING_THE_LATEST)] : [`${head}它没留报告`]
+  const about = [
+    last ? `上一个 worker：${last.dispatched.worker}（hc ${terminal}），分支 ${branch}${left ? '' : ' 已不在'}` : left ? `原票已有分支 ${branch}` : null,
+    merged ? `它的 PR #${merged.number} 已合，这里从 origin/main 起` : null,
+    left?.standsAt ? `旧工作树 ${left.standsAt} 还在${dirty ? '，有没提交的改动' : ''}，只读，不改不删，要的拷过来` : null,
+    alive ? oldWorkerAlive(alive) : null,
+    last ? (reports.length ? '派它之后票上的报告和指示（最新的在最后）：' : '它没留报告') : null,
+  ].filter(Boolean)
+  return { takeover, alive, lines: about.length ? [about.join('；'), ...(reports.length ? [reports.join('\n').slice(-REPORT_CHARS_AT_MOST_KEEPING_THE_LATEST)] : [])] : [] }
 }
 
 function heldElsewhereWarning(task: MessageView | null): string | null {
@@ -561,7 +612,7 @@ async function startWorkerElseRemoveWorktree(c: Checked, a: Args, wt: Worktree, 
     return address
   } catch (error) {
     await stdoutOrNullOnFailure('git', ['-C', c.root, 'worktree', 'remove', '--force', wt.path])
-    await stdoutOrNullOnFailure('git', ['-C', c.root, 'branch', '-D', wt.branch])
+    if (wt.branchIsNew) await stdoutOrNullOnFailure('git', ['-C', c.root, 'branch', '-D', wt.branch])
     throw new Refused(`hc run 失败，worktree 已删：${String((error as { stderr?: string }).stderr || (error as Error).message).trim()}`)
   }
 }
@@ -633,19 +684,18 @@ export function dispatch(argv: string[]): Promise<number> {
       }
     }
     const rules = a.agent === 'claude' ? await workerRulesOfTheInstalledPstackElseNull() : null
-    const previous = checked.task ? await previousWorkerLines(checked.task, checked.root) : []
     const overlaps = await workersTouching(checked.root, filesNamedIn(checked.root, `${checked.body}\n${a.brief}`))
-    const wt = await worktreeOffOriginMain(checked.root, checked.name)
+    const wt = await worktreeFor(checked.root, checked.name, checked.before?.takeover ?? null)
     const peers = await peersLines(checked.task?.channel, overlaps)
     const ownScript = a.ref ? await ownMergeScriptOf(wt.path) : null
     const via = a.ref ? { ref: a.ref, issue: checked.task ? issueOf(checked.task) : undefined } : { name: checked.name, orch: checked.orch }
     const merge = a.ref ? mergeLineOf(a.ref, ownScript) : MERGE_LINE_WITH_NO_TICKET_FOR_NAWABAN_MERGE_TO_FIND
-    const brief = briefReportingTo(via, a.brief, a.accept, freshWorktreeLine(wt, merge), ownScript, previous, a.checks, peers, rules)
+    const brief = briefReportingTo(via, a.brief, a.accept, freshWorktreeLine(wt, checked.before?.takeover ?? null, merge), ownScript, checked.before?.lines, a.checks, peers, rules)
     const address = await startWorkerElseRemoveWorktree(checked, a, wt, brief)
     if (checked.task?.task?.for) await boardCliElseNothingToClaim(['tasks', 'assign', checked.task.id, '--pool', '--json'], `已派给 hc ${address}，但 ${checked.who} 还排给 ${checked.task.task.for}，放回公共池失败，它领不了`)
     await recordDispatchAndChecksAsThisWindow(checked, a, address)
     return {
-      ...moreOf(crowded, heldElsewhereWarning(checked.task), a.agent === 'claude' && !rules ? NO_WORKER_RULES : null),
+      ...moreOf(crowded, heldElsewhereWarning(checked.task), checked.before?.alive ? oldWorkerAlive(checked.before.alive) : null, a.agent === 'claude' && !rules ? NO_WORKER_RULES : null),
       done: `派出 ${checked.who} → hc ${address}${lane} · ${wt.path} · 回报给 ${checked.orch}`,
       json: { ticket: checked.who, terminal: address, worktree: wt.path, branch: wt.branch, lane: checked.lane, orchestrator: checked.orch, assigned: false },
     }

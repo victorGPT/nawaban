@@ -33,13 +33,11 @@ case "$1" in
 esac
 `
 
-const GH_STAND_IN_ANSWERING_MERGED_PULL_REQUEST_FILES_FROM_GH_MERGED = `#!/bin/sh
+const GH_STAND_IN_ANSWERING_ISSUES_AND_PULL_REQUESTS_FROM_GH_MERGED = `#!/bin/sh
 printf 'gh %s token=%s\\n' "$*" "$GH_TOKEN" >> "$HC_LOG"
 [ "$1 $2" = 'auth token' ] && { echo "tok-$4"; exit 0; }
 [ "$1 $2" = 'issue view' ] && exec cat "$GH_MERGED/issue-\${3##*/}"
-branch=$(printf '%s' "$*" | sed -n 's/.*--head \\([^ ]*\\).*/\\1/p')
-files="$GH_MERGED/$(printf '%s' "$branch" | tr / _)"
-[ -n "$branch" ] && [ -f "$files" ] && cat "$files"
+[ "$1 $2" = 'pr list' ] && [ -f "$GH_MERGED/pr-$(printf '%s' "$4" | tr / _)" ] && exec cat "$GH_MERGED/pr-$(printf '%s' "$4" | tr / _)"
 exit 0
 `
 
@@ -53,7 +51,7 @@ beforeAll(async () => {
   tmp = await realpath(await mkdtemp(join(tmpdir(), 'nawaban-dispatch-')))
   await writeFile(join(tmp, 'hc'), HC_STAND_IN_LOGGING_CALLS_KNOWING_ONE_ORCHESTRATOR_AND_ANY_WORKER_FILED_IN_HC_WORKERS_STARTING_T99)
   await chmod(join(tmp, 'hc'), 0o755)
-  await writeFile(join(tmp, 'gh'), GH_STAND_IN_ANSWERING_MERGED_PULL_REQUEST_FILES_FROM_GH_MERGED)
+  await writeFile(join(tmp, 'gh'), GH_STAND_IN_ANSWERING_ISSUES_AND_PULL_REQUESTS_FROM_GH_MERGED)
   await chmod(join(tmp, 'gh'), 0o755)
   await exec('git', ['init', '-q', '--bare', '-b', 'main', join(tmp, 'origin.git')])
   repo = join(tmp, 'repo')
@@ -759,42 +757,130 @@ it('gives a Codex worker no Read line and no notice of it', async () => {
   expect(r.hc + r.stdout).not.toContain('worker.md')
 })
 
-it('starts a ticket dispatched again in a worktree of its own, with the last report and branch of the worker before it', async () => {
-  const id = await newTask('RE-DO')
-  await dispatchInTheRepositoryAsWindowAaaa1111(['RE-DO'], { HC_ORCH: 'to1' })
+async function dispatchedOnceWithWork(key: string, pushed = true) {
+  const id = await newTask(key)
+  await dispatchInTheRepositoryAsWindowAaaa1111([key], { HC_ORCH: 'to1' })
+  const worktree = join(tmp, `repo-${key.toLowerCase()}`)
+  await git(worktree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', `work on ${key}`)
+  const tip = (await git(worktree, 'rev-parse', 'HEAD')).stdout.trim()
+  if (pushed) await git(worktree, 'push', '-q', 'origin', 'HEAD')
+  return { id, worktree, tip, branch: `wt/${key.toLowerCase()}` }
+}
+
+const pullRequestFrom = async (branch: string, numberAndState: string) => {
+  await mkdir(join(tmp, 'merged'), { recursive: true })
+  await writeFile(join(tmp, 'merged', `pr-${branch.replaceAll('/', '_')}`), numberAndState)
+}
+const dispatchAgain = (key: string, hc: Record<string, string> = {}) => dispatchInTheRepositoryAsWindowAaaa1111([key], { HC_ORCH: 'to1', ...hc })
+const headOf = async (worktree: string) => (await git(worktree, 'rev-parse', 'HEAD')).stdout.trim()
+const branchOf = async (worktree: string) => (await git(worktree, 'branch', '--show-current')).stdout.trim()
+
+it.each([{ old: 'live', key: 'TK-LIVE' }, { old: 'finished', key: 'TK-DEAD' }])('carries on a branch whose worktree still stands with its worker $old, in a worktree of its own, touching nothing there', async ({ old, key }) => {
+  const { worktree, tip, branch } = await dispatchedOnceWithWork(key)
+  await writeFile(join(worktree, 'draft.txt'), 'not committed')
+  await pullRequestFrom(branch, '9 OPEN')
+  await fileTerminal('t99', {}, old, worktree)
+  const r = await dispatchAgain(key)
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  const next = join(tmp, `repo-${key.toLowerCase()}_r2`)
+  expect([await headOf(next), await branchOf(next)]).toEqual([tip, `${branch}_r2`])
+  expect(r.hc).toContain(`git push origin HEAD:${branch}`)
+  expect(r.hc).toContain('接着用 PR #9，不另开')
+  expect(r.hc).toContain(`旧工作树 ${worktree} 还在，有没提交的改动`)
+  expect([await branchOf(worktree), await headOf(worktree), await readFile(join(worktree, 'draft.txt'), 'utf8')]).toEqual([branch, tip, 'not committed'])
+  expect(r.hc).not.toMatch(/^(kill|send)/m)
+  expect(r.stdout.includes('旧 worker hc t99 还活着')).toBe(old === 'live')
+  expect(r.hc.includes('旧 worker hc t99 还活着')).toBe(old === 'live')
+})
+
+it('carries on a local branch whose worktree is gone on that branch, keeping commits never pushed', async () => {
+  const { worktree, tip, branch } = await dispatchedOnceWithWork('TK-LOCAL', false)
+  await rm(worktree, { recursive: true })
+  const r = await dispatchAgain('TK-LOCAL')
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect([await headOf(worktree), await branchOf(worktree)]).toEqual([tip, branch])
+  expect(r.hc).not.toContain('旧工作树')
+})
+
+it('carries on a local branch from origin when origin is ahead of it', async () => {
+  const { worktree, branch } = await dispatchedOnceWithWork('TK-BEHIND')
+  await git(repo, 'worktree', 'remove', worktree)
+  await git(repo, 'branch', '-f', branch, `${branch}~1`)
+  const ahead = (await git(repo, 'rev-parse', `origin/${branch}`)).stdout.trim()
+  await dispatchAgain('TK-BEHIND')
+  expect([await headOf(worktree), await branchOf(worktree)]).toEqual([ahead, branch])
+})
+
+it('carries on a branch only origin has, with its open pull request', async () => {
+  const { worktree, tip, branch } = await dispatchedOnceWithWork('TK-REMOTE')
+  await git(repo, 'worktree', 'remove', worktree)
+  await git(repo, 'branch', '-D', branch)
+  await git(repo, 'update-ref', '-d', `refs/remotes/origin/${branch}`)
+  await pullRequestFrom(branch, '12 OPEN')
+  const r = await dispatchAgain('TK-REMOTE')
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect([await headOf(worktree), await branchOf(worktree)]).toEqual([tip, branch])
+  expect(r.hc).toContain('接着用 PR #12，不另开')
+})
+
+it('starts from origin/main once the pull request of the branch has merged', async () => {
+  const { worktree, branch } = await dispatchedOnceWithWork('TK-MERGED')
+  await git(repo, 'worktree', 'remove', worktree)
+  await pullRequestFrom(branch, '14 MERGED')
+  const r = await dispatchAgain('TK-MERGED')
+  expect(await headOf(`${worktree}_r2`)).toBe((await git(repo, 'rev-parse', 'origin/main')).stdout.trim())
+  expect(r.hc).toContain('PR #14 已合')
+  expect(r.hc).not.toContain('接着用 PR')
+})
+
+it('keeps the branch it took over when the new worker fails to start', async () => {
+  const { worktree, tip, branch } = await dispatchedOnceWithWork('TK-FAIL', false)
+  await git(repo, 'worktree', 'remove', worktree)
+  const r = await dispatchAgain('TK-FAIL', { HC_RUN_FAIL: '1' })
+  expect(r.code).toBe(1)
+  expect(existsSync(worktree)).toBe(false)
+  expect((await git(repo, 'rev-parse', branch)).stdout.trim()).toBe(tip)
+})
+
+it('carries on from the third worker what the second left, still pushing to the branch of the pull request', async () => {
+  const { branch } = await dispatchedOnceWithWork('TK-THIRD')
+  await pullRequestFrom(branch, '16 OPEN')
+  await dispatchAgain('TK-THIRD')
+  const second = join(tmp, 'repo-tk-third_r2')
+  await git(second, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'second')
+  const r = await dispatchAgain('TK-THIRD')
+  expect(await headOf(join(tmp, 'repo-tk-third_r3'))).toBe(await headOf(second))
+  expect(r.hc).toContain(`git push origin HEAD:${branch}`)
+  expect(r.hc).toContain('接着用 PR #16')
+})
+
+it('briefs a ticket dispatched again with what was reported and ruled since, and the worker and branch before it', async () => {
+  await newTask('RE-DO')
+  await dispatchAgain('RE-DO')
   const noted = (session: string, ...event: string[]) => cliAsWindowOf(session, ['event', 'RE-DO', ...event])
   await noted(WORKER_SESSION, 'note', '早先的进展')
   await noted(WORKER_SESSION, 'note', '已完成：一半 / 卡点：评审说第 2 条没做')
   await noted('aaaa1111-0000', 'note', '编排者：这张返工')
   await noted('aaaa1111-0000', 'note', '派发判断：返工 → 新开')
   await noted(WORKER_SESSION, 'link', 'pr:https://github.com/o/r/pull/9')
-  await note(id, 'lane: x')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['RE-DO'], { HC_ORCH: 'to1' })
-  expect([r.code, r.stderr]).toEqual([0, ''])
+  const r = await dispatchAgain('RE-DO')
   expect(r.hc).toContain('上一个 worker：re-do（hc t99），分支 wt/re-do')
-  expect(r.hc).toContain('git merge wt/re-do')
   expect(r.hc).toContain('（最新的在最后）：\n早先的进展\n已完成：一半 / 卡点：评审说第 2 条没做\n编排者：这张返工\n照票正文')
-  expect(r.stdout).toContain(join(tmp, 'repo-re-do_r2'))
-  expect((await git(join(tmp, 'repo-re-do_r2'), 'branch', '--show-current')).stdout.trim()).toBe('wt/re-do_r2')
-  const third = await dispatchInTheRepositoryAsWindowAaaa1111(['RE-DO'], { HC_ORCH: 'to1' })
-  expect(third.hc).toContain('上一个 worker：re-do_r2（hc t99），分支 wt/re-do_r2')
-  expect(third.hc).toContain('没留报告')
-  expect(third.stdout).toContain(join(tmp, 'repo-re-do_r3'))
+  expect((await dispatchAgain('RE-DO')).hc).toContain('上一个 worker：re-do_r2（hc t99），分支 wt/re-do_r2')
 })
 
 it('starts a ticket again beside one already keyed like its second worktree', async () => {
   await newTask('FIX')
   await newTask('FIX_R2')
-  await dispatchInTheRepositoryAsWindowAaaa1111(['FIX'], { HC_ORCH: 'to1' })
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['FIX'], { HC_ORCH: 'to1' })
-  expect(r.stdout).toContain(join(tmp, 'repo-fix_r3'))
+  await dispatchAgain('FIX')
+  expect((await dispatchAgain('FIX')).stdout).toContain(join(tmp, 'repo-fix_r3'))
 })
 
 it('starts again a ticket whose key is as long as a worker name may be', async () => {
   const key = 'LONG-'.padEnd(32, 'X')
   await newTask(key)
-  await dispatchInTheRepositoryAsWindowAaaa1111([key], { HC_ORCH: 'to1' })
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111([key], { HC_ORCH: 'to1' })
+  await dispatchAgain(key)
+  const r = await dispatchAgain(key)
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect(r.hc).toContain(`--name ${key.toLowerCase().slice(0, 29)}_r2 --cwd ${join(tmp, `repo-${key.toLowerCase()}_r2`)} `)
 })
@@ -804,11 +890,9 @@ it('names the branch a running worker took the ticket on with --to, and says whe
   await note(id, block('nawaban-dispatch@2', { worker: 'someone', terminal: 't98', accept: 'a', orchestrator: 'to1', agent: 'claude', model: 'opus' }))
   await note(id, '派发 brief：接着做')
   await git(repo, 'branch', 'wt/re-to', 'origin/main')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['RE-TO'], { HC_ORCH: 'to1' })
-  expect(r.hc).toContain('上一个 worker：someone（hc t98），分支 wt/re-to')
+  expect((await dispatchAgain('RE-TO')).hc).toContain('上一个 worker：someone（hc t98），分支 wt/re-to')
   await dispatchedBy('RE-GONE', 'to1')
-  const gone = await dispatchInTheRepositoryAsWindowAaaa1111(['RE-GONE'], { HC_ORCH: 'to1' })
-  expect(gone.hc).toContain('分支 wt/re-gone 已不在')
+  expect((await dispatchAgain('RE-GONE')).hc).toContain('分支 wt/re-gone 已不在')
 })
 
 it('says who still holds a ticket dispatched again, and how to hand it back, taking nothing from them', async () => {
