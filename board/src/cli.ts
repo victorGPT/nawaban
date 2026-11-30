@@ -222,6 +222,7 @@ const COMMANDS: Record<string, Command> = {
       ['--yes', '真收：一个一个来，任何一步失败就停；收不掉的原因记到票上'],
       ['--due', '只收票已关、PR 已合的，没收成的记进 nawaban status 的「该收没收」；serve 每 5 分钟跑一次。停：touch ~/.nawaban/board/retire-off，不用重启 serve；再开：删掉它'],
       ['--worktree <路径>', '点名一个没窗口的 worktree：先把被忽略、不是依赖或缓存的文件拷到 ~/.nawaban/retire-before/<票>/，逐个核对一致才删'],
+      ['--unticketed', '只列不删：认不出票的 worktree，每个写分支、HEAD、对上的已合 PR、在不在 origin/main 里、改动、忽略文件、里面的进程；对不上的单列并写原因'],
       ['--discard-draft', '点名的终端输入框里有字也收，字就没了'],
       ['--wait <时长>', '会变的原因（在跑、没报状态、读不到）隔一会儿重试，全部窗口合计最多这么久，例如 3m，默认不重试'],
       ['--json', '输出 JSON'],

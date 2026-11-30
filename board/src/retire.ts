@@ -28,6 +28,10 @@ const ALL_BOARD_REQUESTS_PAST_THE_WAIT_AT_MOST_MS = 5 * 60_000
 const ONE_COMMAND_AT_MOST_MS = 60_000
 const EVERY_PROCESS_LISTED_AT_MOST_BYTES = 16 * 1024 * 1024
 const A_CLOSED_WINDOWS_PROCESSES_END_WITHIN_MS = 15_000
+const EVERY_PULL_REQUEST_AT_MOST = 10_000
+const EVERY_PULL_REQUEST_LISTED_WITHIN_MS = 4 * 60_000
+const EVERY_PULL_REQUEST_LISTED_AT_MOST_BYTES = 16 * 1024 * 1024
+const NOT_AN_ANCESTOR = 1
 const CLOSED_FOR_GOOD = ['completed', 'canceled']
 
 type Window = Terminal & { pid?: number; parent?: string | null; records?: Record<string, { state?: string }> | null }
@@ -108,15 +112,27 @@ async function notMergedElseNull(worktree: string, root: string): Promise<Reason
   return merged === 'yes' ? null : merged === 'unread' ? passing('读不到它的 PR 合没合') : lasting('PR 没合')
 }
 
-async function processInsideElseNull(worktree: string): Promise<Reason | null> {
+type Running = { pid: string; dir: string }
+
+async function everyProcessElseNullUnread(): Promise<Running[] | null> {
   const listed = await exec('lsof', ['-a', '-d', 'cwd', '-Fpn'], { timeout: ONE_COMMAND_AT_MOST_MS, maxBuffer: EVERY_PROCESS_LISTED_AT_MOST_BYTES }).then((r) => r.stdout, (error) => (error.killed ? null : (error.stdout as string)))
-  if (!listed) return passing('读不到有没有进程在里面')
+  if (!listed) return null
+  const running: Running[] = []
   let pid = ''
   for (const line of listed.split('\n')) {
     if (line.startsWith('p')) pid = line.slice(1)
-    else if (line.startsWith('n') && `${line.slice(1)}/`.startsWith(`${worktree}/`)) return passing(`里面有进程在跑：pid ${pid}`)
+    else if (line.startsWith('n')) running.push({ pid, dir: line.slice(1) })
   }
-  return null
+  return running
+}
+
+const pidsIn = (worktree: string, running: Running[]) => running.filter(({ dir }) => `${dir}/`.startsWith(`${worktree}/`)).map(({ pid }) => pid)
+
+async function processInsideElseNull(worktree: string): Promise<Reason | null> {
+  const running = await everyProcessElseNullUnread()
+  if (!running) return passing('读不到有没有进程在里面')
+  const [pid] = pidsIn(worktree, running)
+  return pid ? passing(`里面有进程在跑：pid ${pid}`) : null
 }
 
 async function notPushedElseNull(worktree: string, root: string): Promise<Reason | null> {
@@ -130,12 +146,18 @@ async function notPushedElseNull(worktree: string, root: string): Promise<Reason
   return lasting(unpushed)
 }
 
-async function headOfTheMergedPullRequestFrom(root: string, branch: string): Promise<string | typeof UNREAD | null> {
+async function envOfGhElseNullUnread(root: string): Promise<NodeJS.ProcessEnv | null> {
   const account = await accountElseNull(root)
   const token = account && (await stdoutOrNullOnFailure('gh', ['auth', 'token', '--user', account]))?.trim()
-  if (account && !token) return UNREAD
+  if (account && !token) return null
+  return token ? { ...process.env, GH_TOKEN: token } : process.env
+}
+
+async function headOfTheMergedPullRequestFrom(root: string, branch: string): Promise<string | typeof UNREAD | null> {
+  const env = await envOfGhElseNullUnread(root)
+  if (!env) return UNREAD
   try {
-    const { stdout } = await exec('gh', ['pr', 'list', '--head', branch, '--state', 'merged', '--limit', '1', '--json', 'headRefOid', '--jq', '.[0].headRefOid'], { cwd: root, timeout: ONE_COMMAND_AT_MOST_MS, env: token ? { ...process.env, GH_TOKEN: token } : process.env })
+    const { stdout } = await exec('gh', ['pr', 'list', '--head', branch, '--state', 'merged', '--limit', '1', '--json', 'headRefOid', '--jq', '.[0].headRefOid'], { cwd: root, timeout: ONE_COMMAND_AT_MOST_MS, env })
     return stdout.trim() || null
   } catch {
     return UNREAD
@@ -397,14 +419,21 @@ async function retiredElseKept(before: Verdict, r: Pick<Round, 'root' | 'discard
   return { ...v, kept, leaves }
 }
 
-async function dispatchedWorktreesNobodySitsIn(root: string, windows: Window[]): Promise<string[]> {
+async function dispatchedWorktrees(root: string): Promise<string[]> {
   const listed = await git(root, 'worktree', 'list', '--porcelain', '-z')
   const paths = (listed ?? '').split('\0').flatMap((f) => (f.startsWith('worktree ') ? [f.slice('worktree '.length)] : []))
-  const empty: string[] = []
+  const dispatched: string[] = []
   for (const listedPath of paths) {
     if (!existsSync(listedPath)) continue
     const path = await realpath(listedPath)
-    if (dirname(path) !== dirname(root) || !basename(path).startsWith(`${basename(root)}-`)) continue
+    if (dirname(path) === dirname(root) && basename(path).startsWith(`${basename(root)}-`)) dispatched.push(path)
+  }
+  return dispatched
+}
+
+async function dispatchedWorktreesNobodySitsIn(root: string, windows: Window[]): Promise<string[]> {
+  const empty: string[] = []
+  for (const path of await dispatchedWorktrees(root)) {
     const sits = await Promise.all(windows.map((w) => sitsIn(w, path)))
     if (!sits.includes(true)) empty.push(path)
   }
@@ -422,10 +451,12 @@ async function notOursElseNull(task: MessageView, worktreeName: string, root: st
   return openedOnGithubBy && openedOnGithubBy.toLowerCase() !== account ? lasting(`票是别人开的：${key(task)} 由 ${openedOnGithubBy} 开`) : null
 }
 
+const verdictToSettle = (path: string, root: string): Verdict => ({ window: { address: path, name: basename(path).slice(basename(root).length + 1) }, kept: null, worktree: path, standing: 'settled' })
+
 const closedForGood = (task: MessageView) => CLOSED_FOR_GOOD.includes(task.task?.state ?? '')
 
 async function windowlessVerdictElseNullWhileItsTicketIsOpen(path: string, root: string, tickets: Tickets, ignoredFilesWillBeCopied = false): Promise<Verdict | null> {
-  const v: Verdict = { window: { address: path, name: basename(path).slice(basename(root).length + 1) }, kept: null, worktree: path, standing: 'settled' }
+  const v = verdictToSettle(path, root)
   const task = await itsTicket(v, tickets)
   if (task && !closedForGood(task)) return null
   const kept = task ? ((await worktreeNotDisposableElseNull(path, root)) ?? (await notMergedElseNull(path, root)) ?? (await notOursElseNull(task, v.window.name!, root)) ?? (ignoredFilesWillBeCopied ? null : await ignoredFilesElseNull(path, null)) ?? (await processInsideElseNull(path))) : lasting('认不出它的票，核不了关没关')
@@ -516,20 +547,102 @@ async function retireNamedWorktree(named: string, root: string, yes: boolean): P
   return { done: `删了 ${path}，${files.length} 个被忽略的文件在 ${to}`, json }
 }
 
+type PullRequest = { number: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; headRefOid: string; headRefName: string }
+type Unticketed = { path: string; branch: string | null; head: string | null; pr: number | null; inMain: boolean | null; dirty: string[] | null; ignored: string[] | null; pids: string[] | null; unmatched: string | null }
+
+async function everyPullRequestElseNullUnread(root: string): Promise<PullRequest[] | null> {
+  const env = await envOfGhElseNullUnread(root)
+  if (!env) return null
+  try {
+    const { stdout } = await exec('gh', ['pr', 'list', '--state', 'all', '--limit', String(EVERY_PULL_REQUEST_AT_MOST), '--json', 'number,state,headRefOid,headRefName'], { cwd: root, timeout: EVERY_PULL_REQUEST_LISTED_WITHIN_MS, maxBuffer: EVERY_PULL_REQUEST_LISTED_AT_MOST_BYTES, env })
+    const listed = JSON.parse(stdout) as PullRequest[]
+    return listed.length < EVERY_PULL_REQUEST_AT_MOST ? listed : null
+  } catch {
+    return null
+  }
+}
+
+const inMainElseNullUnread = (worktree: string): Promise<boolean | null> =>
+  exec('git', ['-C', worktree, 'merge-base', '--is-ancestor', 'HEAD', 'origin/main'], { timeout: ONE_COMMAND_AT_MOST_MS }).then(() => true, (error) => (error.code === NOT_AN_ANCESTOR ? false : null))
+
+const PR_STANDS = { OPEN: '开着', CLOSED: '关了没合', MERGED: '合了' }
+
+function whyUnmatched(branch: string | null, head: string | null, inMain: boolean | null, pulls: PullRequest[] | null): string {
+  if (!head) return '读不到 HEAD'
+  const main = inMain === null ? '读不到 origin/main 有没有它' : 'origin/main 里没有它'
+  if (!pulls) return `读不到 PR，${main}`
+  const ofHead = pulls.filter((p) => p.headRefOid === head)
+  if (ofHead.length) return `${main}，HEAD 是 PR ${ofHead.map((p) => `#${p.number} 的 head，它${PR_STANDS[p.state]}`).join('、')}`
+  const ofBranch = branch ? pulls.filter((p) => p.headRefName === branch) : []
+  if (ofBranch.length) return `${main}，这个分支的 PR ${ofBranch.map((p) => `#${p.number} ${PR_STANDS[p.state]}，head 是 ${p.headRefOid.slice(0, 7)}`).join('、')}`
+  return `${main}，${branch ? '没有从这个分支开的 PR' : '游离 HEAD，没有 PR 的 head 是它'}`
+}
+
+async function unticketedAt(path: string, pulls: PullRequest[] | null, running: Running[] | null): Promise<Unticketed> {
+  const head = (await git(path, 'rev-parse', 'HEAD'))?.trim() ?? null
+  const branch = (await git(path, 'symbolic-ref', '--short', '-q', 'HEAD'))?.trim() || null
+  const inMain = await inMainElseNullUnread(path)
+  const status = await git(path, 'status', '--porcelain', '-z', '--no-renames')
+  const pr = pulls?.find((p) => p.state === 'MERGED' && p.headRefOid === head)?.number ?? null
+  return {
+    path,
+    branch,
+    head,
+    pr,
+    inMain,
+    dirty: status === null ? null : status.split('\0').filter(Boolean).map((entry) => entry.slice(3)),
+    ignored: await ignoredFilesNotMadeAgainElseNullUnread(path),
+    pids: running && pidsIn(path, running),
+    unmatched: pr !== null || inMain ? null : whyUnmatched(branch, head, inMain, pulls),
+  }
+}
+
+const unreadOr = <T>(read: T | null, say: (it: T) => string) => (read === null ? '读不到' : say(read))
+
+const unticketedLine = (u: Unticketed) =>
+  [
+    `  ${u.path}：分支 ${u.branch ?? '无（游离）'}`,
+    `HEAD ${unreadOr(u.head, (h) => h.slice(0, 7))}`,
+    `已合 PR ${u.pr === null ? '无' : `#${u.pr}`}`,
+    `在 origin/main 里 ${unreadOr(u.inMain, (is) => (is ? '是' : '否'))}`,
+    `工作树 ${unreadOr(u.dirty, (d) => (d.length ? `有改动 ${d.length} 个：${named(d)}` : '干净'))}`,
+    `忽略文件 ${unreadOr(u.ignored, (files) => (files.length ? `${files.length} 个：${files.join('、')}` : '无'))}`,
+    `进程 ${unreadOr(u.pids, (p) => (p.length ? `pid ${p.join('、')}` : '无'))}`,
+    ...(u.unmatched ? [`原因 ${u.unmatched}`] : []),
+  ].join('；')
+
+async function listUnticketed(root: string): Promise<Said> {
+  const tickets = everyTicketReadAtMostOnce()
+  const paths: string[] = []
+  for (const path of await dispatchedWorktrees(root)) if (!(await itsTicket(verdictToSettle(path, root), tickets))) paths.push(path)
+  const pulls = paths.length ? await everyPullRequestElseNullUnread(root) : []
+  const running = await everyProcessElseNullUnread()
+  const unticketed: Unticketed[] = []
+  for (const path of paths) unticketed.push(await unticketedAt(path, pulls, running))
+  const matched = unticketed.filter((u) => !u.unmatched)
+  const unmatched = unticketed.filter((u) => u.unmatched)
+  return {
+    shown: [`认不出票的 worktree ${unticketed.length} 个，只列不删`, `对上 ${matched.length} 个：`, ...matched.map(unticketedLine), `对不上 ${unmatched.length} 个：`, ...unmatched.map(unticketedLine)].join('\n'),
+    json: { unticketed },
+  }
+}
+
 const asListed = (v: Verdict) => (v.kept ? { terminal: v.window.address, reason: v.kept.why } : { terminal: v.window.address, worktree: v.worktree, ...(v.leaves ? { leaves: v.leaves } : {}) })
 
 export function retire(argv: string[]): Promise<number> {
   return answer(argv, async (): Promise<Said> => {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { yes: { type: 'boolean' }, wait: { type: 'string', default: '0s' }, due: { type: 'boolean' }, worktree: { type: 'string' }, 'discard-draft': { type: 'boolean' }, json: { type: 'boolean' } } })
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { yes: { type: 'boolean' }, wait: { type: 'string', default: '0s' }, due: { type: 'boolean' }, worktree: { type: 'string' }, unticketed: { type: 'boolean' }, 'discard-draft': { type: 'boolean' }, json: { type: 'boolean' } } })
     const discardDraft = !!values['discard-draft']
     const yes = !!values.yes
     if (discardDraft && !positionals.length) throw new Refused('--discard-draft 要点名终端：nawaban retire <终端> --yes --discard-draft', EXIT.misused)
     if (values.due && positionals.length) throw new Refused('--due 自己找该收的，不点名', EXIT.misused)
     if (values.worktree !== undefined && (positionals.length || values.due || discardDraft)) throw new Refused('--worktree 只点名一个没窗口的 worktree，不和终端、--due、--discard-draft 一起用', EXIT.misused)
+    if (values.unticketed && (positionals.length || yes || values.due || values.worktree !== undefined || discardDraft)) throw new Refused('--unticketed 只列不删，只和 --json 一起用', EXIT.misused)
     const until = Date.now() + msOf(values.wait)
     everyBoardRequestEndsBy(until)
     const root = await mainCheckoutRealPathOf(process.cwd())
     if (!root) throw new Refused('retire 要在 worker 所属的那个 git 仓库里跑')
+    if (values.unticketed) return listUnticketed(root)
     if (values.due) return retireDue(root, yes)
     if (values.worktree !== undefined) return retireNamedWorktree(values.worktree, root, yes)
     const addresses = positionals.length ? positionals : (await liveWindows()).map((w) => w.address)
