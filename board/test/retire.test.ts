@@ -78,7 +78,7 @@ async function worktreeOf(name: string) {
 
 async function worker(address: string, name: string, over: object = {}) {
   const cwd = await worktreeOf(name)
-  await file(address, { name, cwd, argv: ['env', 'A=b', 'claude', '--model', 'opus', `/pstack:poteto-mode 任务：${name.toUpperCase()}（nawaban show`], status: { state: 'done' }, labels: { 'revive.agent': 'claude', 'revive.session': `${address}aaaaaaa-0000` }, ...over })
+  await file(address, { name, cwd, argv: ['env', 'A=b', 'claude', '--model', 'opus', `/pstack:poteto-mode Read /p/worker.md before anything else.\n任务：${name.toUpperCase()}（nawaban show`], status: { state: 'done' }, labels: { 'revive.agent': 'claude', 'revive.session': `${address}aaaaaaa-0000` }, ...over })
   return cwd
 }
 const profileOf = (address: string) => `cc-${`${address}aaaaaaa`.slice(0, 8)}`

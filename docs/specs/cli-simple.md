@@ -146,7 +146,7 @@ nawaban：记票、事件、待决和读数的看板
   close <票>          关票：--done 或 --cancelled
 派
   dispatch <票>       把票派给 worker
-  merge <PR>          合并 PR，关票，领下一张或收掉 worker
+  merge <PR>          合并 PR，关票，收掉 worker
 
 <票> 是 KEY 或板上的编号；同步仓库里是 GitHub 的 '#N'。
 每个动词加 --help 看参数，加 --json 给机器读。
@@ -182,7 +182,7 @@ nawaban：记票、事件、待决和读数的看板
 | `claim` | `claim <票> [--release]` | OKR v2 的 V2-03 在这里加 `--o`、`--kr`。 |
 | `event` | `event <票> <类> [正文] [该类的参数]` | 见下。 |
 | `close` | `close <票> (--done \| --cancelled)` | |
-| `dispatch` | `dispatch [<票>] --brief <文本> --accept <文本> [--agent <a>] [--model <m>] [--to <终端> \| --new] [--name <名>]` | 不变。不带票时要 `--name`，什么都不记。 |
+| `dispatch` | `dispatch [<票>] --brief <文本> --accept <文本> [--agent <a>] [--model <m>] [--to <终端>] [--name <名>]` | 不变。不带票时要 `--name`，什么都不记。 |
 | `merge` | `merge <PR>` | 不变。 |
 
 所有动词共用的规则：
@@ -343,7 +343,7 @@ MIGRATE-10-03 之后，同步仓库的写动词由旧 CLI 转给板 CLI，转过
 | -03 一个调用名 | 板记账仓库的 skill 一节、派单 brief、钩子提示、`docs/agents` 全部写 `nawaban <动词>`；`create` 和 `status` 的 `--project` 缺省取当前仓库 | 新派的 worker 的 brief 里没有 `cli.ts` 路径；在仓库里 `nawaban create X --title t` 不带 `--project` 能建票；Codex 沙箱里 `nawaban show X` 能跑 | -01 |
 | -04 输出 | 写动词默认一两行中文的 ✓ 和 ✗，被拒时第二行给下一步；每个动词有 `--json`；退出码四个，`hook guard` 例外；行输出以 KEY 开头，板上编号不带 `#` | 十个动词各一条成功、一条被拒的输出快照 | -02 |
 | -05 status | `inbox`、`page` 合进 `status` 的 `--line`、`--unseen`，三个钩子同一个 PR 改；`show --all`；`create --inbox`；skill 不再教 `json`，`orchestrator.ts:190` 的提示一起改 | 待决提示行、网页答复提示、收件箱提示在新写法下照常出现；面板不改，`herdr-app check` 过 | -04、NAWABAN-MIGRATE-10-02 |
-| -06 泳道和等你 | `create --lane`，读的一侧照样读旧的 `lane:` 备注；决策者同意第 1 问后加 `wait`，`resolve` 也解它，ask-guard 认它 | `nawaban create X --title t --lane cli` 之后 `dispatch X` 交给 `cli` 泳道的 worker；`wait` 之后 `resolve` 解除挂起 | -02；`wait` 部分等第 1 问 |
+| -06 泳道和等你 | `create --lane`，读的一侧照样读旧的 `lane:` 备注；决策者同意第 1 问后加 `wait`，`resolve` 也解它，ask-guard 认它 | `nawaban create X --title t --lane cli` 之后 `show X` 显示泳道 `cli`；`wait` 之后 `resolve` 解除挂起 | -02；`wait` 部分等第 1 问 |
 | -07 收尾 | 盘点脚本和静态调用点的 grep 检查进仓库；三个条件满足后删全部别名；GLOSSARY 的「任务」改「票」；skill 删掉 `--take`、`--reopen`，写明误关的票重开不了，分板和 GitHub 两节重写，目标是 `skills/nawaban/SKILL.md` 从 186 行减到 100 行以内 | 盘点脚本输出里旧写法为 0；`nawaban index` 退出 2 | -03、-05、-06、NAWABAN-MIGRATE-10-03 |
 
 ## 还没实跑的

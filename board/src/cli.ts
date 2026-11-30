@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { board } from '@vercel/board'
 import { createApp } from '@vercel/board/cli'
-import { dispatch, route, tell } from './dispatch.ts'
+import { dispatch, tell } from './dispatch.ts'
 import { askGuard } from './ask-guard.ts'
 import { claimRegistering, event } from './events.ts'
 import { pointAt, UPSTREAM_VERBS } from './hint.ts'
@@ -138,7 +138,7 @@ const COMMANDS: Record<string, Command> = {
       ['--parent <票>', '挂在这张票下，项目随它'],
       ['--project <项目>', '缺省随 --parent，再缺省是当前仓库在 repos.json 里的项目'],
       ['--blocked-by <票>', '被这张票挡，可重复'],
-      ['--lane <泳道>', '开工前要读同一批东西的一组票；dispatch 交给这条泳道在跑的 worker'],
+      ['--lane <泳道>', '开工前要读同一批东西的一组票；写进 worker 的标题'],
       ['--inbox <条目>', '把这条收件箱条目转成这张票并标成已处理；不给正文就用条目原话，项目随条目'],
       ['--json', '输出 JSON'],
     ],
@@ -148,11 +148,10 @@ const COMMANDS: Record<string, Command> = {
     group: '写',
     usage: 'claim <票>',
     args: '| --ready',
-    about: '认领；--release 交还；--o --kr 登记 KR 影响；--ready 领下一张',
+    about: '认领；--release 交还；--o --kr 登记 KR 影响；--ready 领指派的',
     flags: [
       ['--release', '交还'],
-      ['--ready', '不带票：领指派给你的下一张，没有就领池里最早的，打印接着干的 brief'],
-      ['--wait <时长>', '和 --ready 一起：没票时等多久，例如 10m；不带就不等'],
+      ['--ready', '不带票：领 dispatch --to 指派给你的票，打印接着干的 brief'],
       ['--project <项目>', '和 --ready 一起：缺省是当前仓库在 repos.json 里的项目'],
       ['--o <O>', '登记影响的 O，纯基础设施写 无'],
       ['--kr "<KR>=toward|away|hold"', '登记的 KR 和方向，可重复'],
@@ -201,7 +200,7 @@ const COMMANDS: Record<string, Command> = {
   dispatch: {
     group: '派',
     usage: 'dispatch [<票>]',
-    about: '把票派给 worker，默认自动路由',
+    about: '把票派给新开的 worker',
     flags: [
       ['--brief <文本>', '票正文之外的话；不带票时是目标和范围，必填'],
       ['--accept <文本>', '怎样算做完；只给不带票的，必填，带票的写在票正文'],
@@ -209,13 +208,12 @@ const COMMANDS: Record<string, Command> = {
       ['--name <名>', 'worker 名；不带票时必填，什么都不记'],
       ['--agent claude|codex|agy', '默认 claude'],
       ['--model <模型>', 'claude 默认 opus'],
-      ['--to <终端>', '指派给这个终端里在跑的 worker：它空着就叫它现在领，否则做完手上那张自己领'],
-      ['--new', '新开 worker，不自动路由（自动路由：同泳道的在跑 worker；没泳道时改动文件和票正文、brief 里的路径重叠的；都没有就新开）'],
+      ['--to <终端>', '续用这个终端里在跑的 worker，只在它有搬不动的未提交改动或在跑的进程时用：它空着就叫它现在领，否则做完手上那张自己领'],
       ['--json', '输出 JSON'],
     ],
     run: (rest) => dispatch(rest),
   },
-  merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票，领下一张或收掉 worker', flags: [['--wait <时长>', '领指派给你的下一张最多等多久，默认 10m'], ['--kr "<KR>=<后值> 实测|预计"', '带验收检查的票由检查关票，登记过的 KR 结果在这里报'], ['--json', '输出 JSON']], run: (rest) => merge(rest) },
+  merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票，收掉 worker', flags: [['--kr "<KR>=<后值> 实测|预计"', '带验收检查的票由检查关票，登记过的 KR 结果在这里报'], ['--json', '输出 JSON']], run: (rest) => merge(rest) },
   retire: {
     group: '少用',
     usage: 'retire [终端]...',
@@ -228,7 +226,6 @@ const COMMANDS: Record<string, Command> = {
     run: (rest) => retire(rest),
   },
   'okr-stat': { group: '少用', usage: 'okr-stat verdicts|prereg|drift', about: 'nawaban 自己 KR 的量法：声明符合率、预注册占比、账本漂移', run: (rest) => okrStat(rest, board(), DIR) },
-  route: { group: '少用', usage: 'route --brief <文本>', about: '只看自动路由会交给哪个在跑的 worker，不派', flags: [['--agent claude|codex|agy', '默认 claude'], ['--model <模型>', 'claude 默认 opus'], ['--json', '输出 JSON']], run: (rest) => route(rest) },
   tell: { group: '少用', usage: 'tell <票> <一句>', about: 'worker 把「回报：<票> <一句>」发给当前编排者；没找到就记在票上', run: (rest) => tell(rest) },
   block: { group: '少用', usage: 'block <票> <挡它的票>', about: '建票之后补一条被挡', flags: [['--json', '输出 JSON']], run: taskVerb('block') },
   share: { group: '少用', usage: 'share <票>', about: '把本地建的票开成 GitHub issue，只限本机 github-sync.json 的 push 里的仓库', run: (rest) => share(rest, board(), DIR) },

@@ -12,7 +12,7 @@ import { EVENTS_THAT_END_A_CLAIM } from './views.ts'
 
 const exec = promisify(execFile)
 const AGENT_PROGRAMS = ['claude', 'codex', 'agy']
-const BRIEF_DISPATCH_STARTS_A_WORKER_WITH = /^(?:\/pstack:poteto-mode )?任务：([^\s（]+)/
+const BRIEF_DISPATCH_STARTS_A_WORKER_WITH = /^(?:\/pstack:poteto-mode )?(?:Read .+ before anything else\.\n)?任务：([^\s（]+)/
 const SITTING_AT_THE_PROMPT = ['done', 'idle']
 const PROMPT_LINE = /^[\s│]*[❯›](?:\s(.*))?$/
 const RULE_LINE = /^\s*[─━╌]{3,}/
