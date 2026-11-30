@@ -51,7 +51,7 @@ _Current identifiers_: `event <票> decision`
 ## OKR
 
 **目标**(Objective)
-决策者定的方向，定性，一句话。agent 用 `o-check` 体检。
+决策者定的方向，定性，一句话。agent 照 orchestrator 的 o-check 六条体检。
 
 **关键结果**(Key Result)
 O 下带目标值的结果读数。agent 起草，决策者点头。
