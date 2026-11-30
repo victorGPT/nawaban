@@ -161,12 +161,14 @@ const oldBodyLines = (body: string | undefined, key: string) => [...(body ?? '')
 const verdictWithItsConsequences = (verdict: string | undefined, consequences: string | undefined) =>
   verdict && consequences ? `${verdict}\n影响：${consequences}` : verdict
 
-const CHINESE_LABEL_AFTER_A_BREAK = /(?<=[。；;！!？?\s])(?=(?:背景|决定|否决方案|影响)[:：])/g
+const CHINESE_LABEL_AFTER_A_BREAK = /(?<=[。；;！!？?\s])(背景|决定|否决方案|影响)(?=[:：])/g
 const SAYS_WHICH_PART_IS_THE_VERDICT = /^\s*(?:决定|Decision|Verdict)\s*[:：]/m
 const STARTS_WITH_A_LABEL = /^\s*(?:背景|否决方案|影响|Context|Question|Rejected|Consequences)\s*[:：]/
 
 function eachPartOnItsOwnLine(body: string): string {
-  const parts = body.replace(CHINESE_LABEL_AFTER_A_BREAK, '\n')
+  const labels = [...` ${body}`.matchAll(CHINESE_LABEL_AFTER_A_BREAK)].map((m) => m[1])
+  const alreadyInLinesOrQuotesALabel = body.trim().includes('\n') || new Set(labels).size < labels.length
+  const parts = alreadyInLinesOrQuotesALabel ? body : body.replace(CHINESE_LABEL_AFTER_A_BREAK, '\n$1')
   return SAYS_WHICH_PART_IS_THE_VERDICT.test(parts) || STARTS_WITH_A_LABEL.test(parts) ? parts : `决定：${parts}`
 }
 
