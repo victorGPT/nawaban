@@ -359,15 +359,18 @@ async function worktreeStandingOn(root: string, branch: string): Promise<string 
 async function takeoverOf(root: string, branches: string[]): Promise<Takeover | null> {
   const branch = branches[0]!
   const onOrigin = ((await stdoutOrNullOnFailure('git', ['-C', root, 'ls-remote', 'origin', ...branches.map((b) => `refs/heads/${b}`)])) ?? '').split('\n').map((l) => l.split('\t')[1])
-  const published = branches.find((b) => onOrigin.includes(`refs/heads/${b}`)) ?? null
-  const local = await refElseNull(root, `refs/heads/${branch}`)
-  if (!published && !local) return null
-  const origin = published && `origin/${published}`
-  if (published) await stdoutOrNullOnFailure('git', ['-C', root, 'fetch', '-q', 'origin', `+refs/heads/${published}:refs/remotes/origin/${published}`])
   const isIn = async (ancestor: string, of: string) => (await stdoutOrNullOnFailure('git', ['-C', root, 'merge-base', '--is-ancestor', ancestor, of])) !== null
+  const local = await refElseNull(root, `refs/heads/${branch}`)
+  const newestOnOrigin = branches.find((b) => onOrigin.includes(`refs/heads/${b}`)) ?? null
+  if (!newestOnOrigin && !local) return null
+  if (newestOnOrigin) await stdoutOrNullOnFailure('git', ['-C', root, 'fetch', '-q', 'origin', `+refs/heads/${newestOnOrigin}:refs/remotes/origin/${newestOnOrigin}`])
+  const newestPr = await pullRequestFrom(root, newestOnOrigin ? [newestOnOrigin] : branches)
+  const anEarlierBranchMergedWithoutTheseCommits = !!local && newestOnOrigin !== branch && newestPr?.state === 'MERGED' && !(await isIn(branch, newestPr.head))
+  const [published, pr] = anEarlierBranchMergedWithoutTheseCommits ? [null, null] : [newestOnOrigin, newestPr]
+  const origin = published && `origin/${published}`
   const originIsAhead = !!origin && (!local || (await isIn(branch, origin)))
   const forkedFrom = origin && !originIsAhead && !(await isIn(origin, branch)) ? origin : null
-  return { branch: local ? branch : published!, start: originIsAhead ? origin : branch, published, pr: await pullRequestFrom(root, published ? [published] : branches), standsAt: await worktreeStandingOn(root, branch), forkedFrom }
+  return { branch: local ? branch : published!, start: originIsAhead ? origin : branch, published, pr, standsAt: await worktreeStandingOn(root, branch), forkedFrom }
 }
 
 async function worktreeFor(root: string, name: string, t: Takeover | null): Promise<Worktree> {

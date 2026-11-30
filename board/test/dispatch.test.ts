@@ -853,6 +853,18 @@ it('carries on commits made after the pull request of the branch merged', async 
   expect(r.hc).toContain('没有开着的 PR，自己开')
 })
 
+it('leaves a merged branch behind once a later worker started from origin/main', async () => {
+  const { worktree, tip, branch } = await dispatchedOnceWithWork('TK-PAST')
+  await pullRequestFrom(branch, `18 MERGED ${tip}`)
+  await dispatchAgain('TK-PAST')
+  const second = `${worktree}_r2`
+  await git(second, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'second')
+  const r = await dispatchAgain('TK-PAST')
+  expect(await headOf(`${worktree}_r3`)).toBe(await headOf(second))
+  expect(r.hc).not.toContain('先 git merge')
+  expect(r.hc).toContain(`git push origin HEAD:${branch}_r3`)
+})
+
 it('takes nothing over from another ticket keyed like the one before a second worktree', async () => {
   const { branch } = await dispatchedOnceWithWork('TW')
   await pullRequestFrom(branch, '17 OPEN')
