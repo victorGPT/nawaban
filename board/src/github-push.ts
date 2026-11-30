@@ -127,7 +127,7 @@ async function rootOrRefusal(person: Pick<Person, 'threads'>, channel: string, r
   return root
 }
 
-const assigneesOf = (root: MessageView) => Object.entries(root.labels).filter(([name]) => name.startsWith('assignee.')).map(([, login]) => login)
+export const assigneesOf = (root: MessageView) => Object.entries(root.labels).filter(([name]) => name.startsWith('assignee.')).map(([, login]) => login)
 
 async function refuseAClaimOnAnIssueAssignedToSomeoneElse(root: MessageView, repo: string, issue: number, pushAccount: () => Promise<string>) {
   const assignees = assigneesOf(root)

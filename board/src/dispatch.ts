@@ -565,7 +565,7 @@ export function msOf(wait: string): number {
   return Number(n) * MS_PER[unit as keyof typeof MS_PER]
 }
 
-async function principalOfThisBoardToken(failing: string): Promise<string> {
+export async function principalOfThisBoardToken(failing: string): Promise<string> {
   const said = await boardCliElseNothingToClaim(['whoami', '--json'], `${failing}，查不到看板令牌的身份`)
   return (JSON.parse(said!) as { principal: string }).principal
 }

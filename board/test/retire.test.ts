@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,6 +17,7 @@ const CLI = join(import.meta.dirname, '../src/cli.ts')
 const SECRET = 'test-secret'
 const EMPTY_PROMPT = '⏺ 做完了\n────────\n❯ \n────────\n  opus'
 let team: ReturnType<typeof board>
+let thisMachinesUser: ReturnType<typeof board>
 let server: Awaited<ReturnType<typeof listen>>
 let url = ''
 let tmp = ''
@@ -59,6 +60,8 @@ beforeAll(async () => {
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/board`
   team = board({ backend: local({ memory: true }), authenticate: verifier(SECRET, 'victor'), url })
   await registerSchemas(team)
+  Object.assign(process.env, { BOARD_URL: url, BOARD_TOKEN: SECRET })
+  thisMachinesUser = board()
   tmp = await realpath(await mkdtemp(join(tmpdir(), 'nawaban-retire-')))
   for (const [name, script] of [['hc', HC_STAND_IN_KEEPING_EACH_TERMINAL_IN_A_FILE], ['gh', GH_STAND_IN_ANSWERING_THE_MERGED_HEAD], ['lsof', LSOF_STAND_IN]] as const) {
     await writeFile(join(tmp, name), script)
@@ -69,6 +72,7 @@ beforeAll(async () => {
   await exec('git', ['clone', '-q', join(tmp, 'origin.git'), repo])
   await git(repo, 'commit', '-q', '--allow-empty', '-m', 'init')
   await git(repo, 'push', '-q', '-u', 'origin', 'HEAD:main')
+  await writeFile(join(repo, '.git/info/exclude'), 'node_modules\n.next/\ndist\n__pycache__/\n.venv/\n.husky/_/\n.env\n.local/\nreports/\n*.log\n')
 })
 afterAll(() => server.close())
 beforeEach(async () => {
@@ -93,10 +97,10 @@ async function worker(address: string, name: string, over: object = {}) {
 const profileOf = (address: string) => `cc-${`${address}aaaaaaa`.slice(0, 8)}`
 
 const newTask = async (key: string) => (await team.as(null).tasks.create('repo', { id: key, text: key, labels: { key } })).task.id
-const dispatchedTo = (id: string, terminal: string) => team.as('cc-orch0000').reply(id, block('nawaban-dispatch@2', { worker: 'w', terminal, accept: 'a', orchestrator: 'to1', agent: 'claude' }))
+const dispatchedTo = (id: string, terminal: string, worker = 'w', by = thisMachinesUser) => by.as('cc-orch0000').reply(id, block('nawaban-dispatch@2', { worker, terminal, accept: 'a', orchestrator: 'to1', agent: 'claude' }))
 const ticketOf = async (key: string, terminal: string) => {
   const id = await newTask(key)
-  await dispatchedTo(id, terminal)
+  await dispatchedTo(id, terminal, key.toLowerCase())
   return id
 }
 const claimAs = (id: string, as: string) => team.as(as).tasks.claim(id, { lease: 3600 })
@@ -355,6 +359,13 @@ const owedFor = (out: string, at: string) => (out.split('该收没收')[1] ?? ''
 const status = (args = ['--project', 'repo'], cwd = repo) =>
   exec('node', [CLI, 'status', ...args], { cwd, env: { ...process.env, PATH: tmp + ':' + process.env.PATH, BOARD_URL: url, BOARD_TOKEN: SECRET, NAWABAN_BOARD_DIR: join(tmp, 'board'), HC_TERMINALS: terminals, HC_LOG: log } })
 
+async function forgetOwedBut(...kept: string[]) {
+  const path = join(tmp, 'board', 'retire-owed.json')
+  const owed = JSON.parse(await readFile(path, 'utf8'))
+  owed[repo].items = owed[repo].items.filter((o: { at: string }) => kept.includes(o.at))
+  await writeFile(path, JSON.stringify(owed))
+}
+
 it('closes by itself only what its ticket says is over: closed, merged, clean and idle', async () => {
   const over = await worker('t80', 'due-over')
   await closed('DUE-OVER', 't80')
@@ -382,6 +393,7 @@ it('leaves one with work uncommitted, unpushed, a ticket held, or a run going, a
   await claimAs(await newTask('DUE-OTHER'), profileOf('t85'))
   const r = await due()
   expect(killed(r.hc)).toEqual([])
+  await forgetOwedBut('t83', 't84', 't85', 't86')
   const { stdout } = await status()
   for (const [a, why] of [['t83', '没提交'], ['t84', '没推'], ['t85', '还持 DUE-OTHER'], ['t86', '在跑']] as const) expect(stdout).toMatch(new RegExp('^- ' + a + ' .*等了 0 分钟：.*' + why, 'm'))
   expect((await status([], tmp)).stdout).toMatch(/^- t83 .*没提交/m)
@@ -403,6 +415,7 @@ it('stops trying by itself after as many tries on one reason as it is allowed, s
   await rm(join(cwd, 'a.txt'))
   const r = await due()
   expect(killed(r.hc)).toEqual([])
+  await forgetOwedBut('t87')
   expect((await status()).stdout).toMatch(/^- t87 .*试满 100 次不再自动试/m)
 }, 60_000)
 
@@ -464,3 +477,170 @@ it('reads the tickets once however many worktrees have no window', async () => {
   expect(r.stdout).toContain('认不出它的票')
   expect(asked).toBeLessThan(12)
 }, 60_000)
+
+async function put(dir: string, files: Record<string, string>) {
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(join(dir, path, '..'), { recursive: true })
+    await writeFile(join(dir, path), text)
+  }
+}
+const KEEPABLE = { '.env': 'SECRET=1', 'reports/deep/a.png': 'png', 'run.log': 'line' }
+const INSTALLED_OR_CACHED = { 'node_modules/a/index.js': 'x', 'web/node_modules/b.log': 'x', '.next/c': 'x', 'web/dist/d.js': 'x', 'py/__pycache__/e.pyc': 'x', '.venv/bin/f': 'x', '.husky/_/h': 'x' }
+
+it('closes the window but leaves a worktree holding ignored files it cannot rule out, naming them and not what they say, and lists it as owed', async () => {
+  const keeps = await worker('t100', 'keep-win')
+  await put(keeps, { ...KEEPABLE, ...INSTALLED_OR_CACHED })
+  const id = await closed('KEEP-WIN', 't100')
+  const clean = await worker('t101', 'keep-clean')
+  await put(clean, INSTALLED_OR_CACHED)
+  await closed('KEEP-CLEAN', 't101')
+  const r = await due()
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(killed(r.hc).sort()).toEqual(['t100', 't101'])
+  expect([keeps, clean].map((p) => existsSync(p))).toEqual([true, false])
+  for (const name of Object.keys(KEEPABLE)) expect(owedFor(r.stdout, keeps)).toContain(name)
+  expect(owedFor(r.stdout, keeps)).not.toMatch(/node_modules|dist|SECRET/)
+  expect(await lastNote(id)).toContain('.env')
+  expect(JSON.parse((await status(['--project', 'repo', '--json'])).stdout).notRetired).toContainEqual(expect.objectContaining({ at: keeps, reason: expect.stringContaining('run.log') }))
+  expect(owedFor((await due()).stdout, keeps)).toContain('.env')
+}, 60_000)
+
+it('goes on to the next window when one worktree is left for its ignored files', async () => {
+  const keeps = await worker('t102', 'keep-bare')
+  await put(keeps, KEEPABLE)
+  const next = await worker('t103', 'keep-bare-next')
+  expect(reasonFor((await retire()).stdout, 't102')).toBe('')
+  expect((await retire()).stdout).toMatch(/t102 .*worktree 留着.*\.env/)
+  const r = await retire(['t102', 't103', '--yes'])
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(killed(r.hc)).toEqual(['t102', 't103'])
+  expect([keeps, next].map((p) => existsSync(p))).toEqual([true, false])
+}, 60_000)
+
+it('counts a plain file or a named directory outside the list as worth keeping, and a linked node_modules as not', async () => {
+  const plain = await worktreeOf('keep-plain')
+  await put(plain, { dist: 'not a directory' })
+  const local = await worktreeOf('keep-local')
+  await put(local, { '.local/shots/a.png': 'x', '.local/node_modules/b': 'x' })
+  const linked = await worktreeOf('keep-linked')
+  await symlink(tmp, join(linked, 'node_modules'))
+  for (const [k, t] of [['KEEP-PLAIN', 't995'], ['KEEP-LOCAL', 't996'], ['KEEP-LINKED', 't997']] as const) await closed(k, t)
+  const r = await due()
+  expect([plain, local, linked].map((p) => existsSync(p))).toEqual([true, true, false])
+  expect(owedFor(r.stdout, plain)).toContain('dist')
+  expect(owedFor(r.stdout, local)).toMatch(/1 个.*\.local\/shots\/a\.png/)
+}, 60_000)
+
+const saved = (key: string, name: string, ...path: string[]) => join(tmp, 'retire-before', key, name, ...path)
+
+it('removes a named worktree after copying its ignored files, kept for this user only', async () => {
+  const cwd = await worktreeOf('keep-save')
+  await put(cwd, { ...KEEPABLE, ...INSTALLED_OR_CACHED })
+  await chmod(join(cwd, '.env'), 0o644)
+  await symlink('run.log', join(cwd, 'again.log'))
+  await closed('KEEP-SAVE', 't998')
+  const look = await retire(['--worktree', cwd])
+  expect([look.code, existsSync(cwd), existsSync(saved('KEEP-SAVE', 'repo-keep-save'))]).toEqual([0, true, false])
+  expect(look.stdout).toContain('.env')
+  const r = await retire(['--worktree', cwd, '--yes'])
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(existsSync(cwd)).toBe(false)
+  for (const [path, text] of Object.entries(KEEPABLE)) expect(await readFile(saved('KEEP-SAVE', 'repo-keep-save', path), 'utf8')).toBe(text)
+  expect(existsSync(saved('KEEP-SAVE', 'repo-keep-save', 'node_modules'))).toBe(false)
+  expect(await readFile(saved('KEEP-SAVE', 'repo-keep-save', 'again.log'), 'utf8')).toBe('line')
+  expect((await stat(saved('KEEP-SAVE', 'repo-keep-save', '.env'))).mode & 0o777).toBe(0o600)
+  for (const dir of [saved('KEEP-SAVE', ''), saved('KEEP-SAVE', 'repo-keep-save'), saved('KEEP-SAVE', 'repo-keep-save', 'reports')]) expect((await stat(dir)).mode & 0o777).toBe(0o700)
+}, 60_000)
+
+it('removes nothing when a copy cannot be made or does not match, and finishes a copy cut short', async () => {
+  const cwd = await worktreeOf('keep-fail')
+  await put(cwd, KEEPABLE)
+  await closed('KEEP-FAIL', 't999')
+  await put(saved('KEEP-FAIL', 'repo-keep-fail'), { '.env': 'SECRET=2' })
+  const clash = await retire(['--worktree', cwd, '--yes'])
+  expect([clash.code, existsSync(cwd), await readFile(saved('KEEP-FAIL', 'repo-keep-fail', '.env'), 'utf8')]).toEqual([1, true, 'SECRET=2'])
+  expect(clash.stderr).toContain('.env')
+  await writeFile(saved('KEEP-FAIL', 'repo-keep-fail', '.env'), 'SECRET=1')
+  await chmod(join(cwd, 'run.log'), 0)
+  expect([(await retire(['--worktree', cwd, '--yes'])).code, existsSync(cwd)]).toEqual([1, true])
+  await chmod(join(cwd, 'run.log'), 0o600)
+  expect([(await retire(['--worktree', cwd, '--yes'])).code, existsSync(cwd)]).toEqual([0, false])
+}, 60_000)
+
+it('refuses to let a named worktree go for anything but its ignored files', async () => {
+  const dirty = await worktreeOf('keep-named-dirty')
+  await put(dirty, { ...KEEPABLE, 'a.txt': 'x' })
+  await closed('KEEP-NAMED-DIRTY', 't1000')
+  const open = await worktreeOf('keep-named-open')
+  await ticketOf('KEEP-NAMED-OPEN', 't1001')
+  const sat = await worker('t1002', 'keep-named-sat')
+  await closed('KEEP-NAMED-SAT', 't1002')
+  for (const [path, why] of [[dirty, '没提交'], [open, '没关'], [sat, '有终端'], [repo, 'worktree']] as const) {
+    const r = await retire(['--worktree', path, '--yes'])
+    expect([r.code, existsSync(path)], path).toEqual([1, true])
+    expect(r.stderr).toContain(why)
+  }
+}, 60_000)
+
+it('removes a worktree with no window only when this machine’s user dispatched it and nobody else has its ticket', async () => {
+  const mine = await worktreeOf('own-mine')
+  await closed('OWN-MINE', 't1010')
+  const theirs = await worktreeOf('own-theirs')
+  const theirTask = await newTask('OWN-THEIRS')
+  await dispatchedTo(theirTask, 't1011', 'own-theirs', team)
+  const never = await worktreeOf('own-never')
+  const neverTask = await newTask('OWN-NEVER')
+  const another = await worktreeOf('own-another')
+  const anotherTask = await newTask('OWN-ANOTHER')
+  await dispatchedTo(anotherTask, 't1012', 'own-somethingelse')
+  const assigned = await worktreeOf('own-assigned')
+  const assignedTask = await ticketOf('OWN-ASSIGNED', 't1013')
+  await team.as(null).label(assignedTask, { set: { 'assignee.yue': 'yue' } })
+  for (const id of [theirTask, neverTask, anotherTask, assignedTask]) await (await claimAs(id, 'cc-closer00')).complete()
+  const r = await due()
+  expect([mine, theirs, never, another, assigned].map((p) => existsSync(p))).toEqual([false, true, true, true, true])
+  for (const p of [theirs, never, another]) expect(owedFor(r.stdout, p)).toContain('没有本机派它的记录')
+  expect(owedFor(r.stdout, assigned)).toContain('yue')
+}, 60_000)
+
+it('stops retiring by itself while the switch file is there, and starts again once it is gone', async () => {
+  const cwd = await worker('t1020', 'off-switch')
+  await closed('OFF-SWITCH', 't1020')
+  for (const dir of ['board', 'board-of-serve']) {
+    await mkdir(join(tmp, dir), { recursive: true })
+    await writeFile(join(tmp, dir, 'retire-off'), '')
+  }
+  const r = await due()
+  expect([r.code, killed(r.hc), existsSync(cwd)]).toEqual([0, [], true])
+  expect(r.stdout).toContain('retire-off')
+  expect(await asServeRunsIt(url)).toBe('')
+  expect(existsSync(cwd)).toBe(true)
+  for (const dir of ['board', 'board-of-serve']) await rm(join(tmp, dir, 'retire-off'))
+  expect(await asServeRunsIt(url)).toContain('t1020')
+  expect(existsSync(cwd)).toBe(false)
+}, 60_000)
+
+it('writes nothing, on the ticket or on disk, when it only looks', async () => {
+  const cwd = await worktreeOf('look-only')
+  await put(cwd, KEEPABLE)
+  const id = await closed('LOOK-ONLY', 't1030')
+  const before = [await lastNote(id), await readFile(join(tmp, 'board', 'retire-owed.json'), 'utf8')]
+  const r = await retire(['--due'])
+  expect(owedFor(r.stdout, cwd)).toContain('.env')
+  expect([await lastNote(id), await readFile(join(tmp, 'board', 'retire-owed.json'), 'utf8')]).toEqual(before)
+})
+
+it('folds a long list of what is owed into how many for which reason', async () => {
+  const path = join(tmp, 'board', 'retire-owed.json')
+  const was = await readFile(path, 'utf8')
+  const owed = (n: number, reason: (i: number) => string) => Array.from({ length: n }, (_, i) => ({ at: '/w/' + reason(i).slice(0, 2) + i, name: 'n' + i, reason: reason(i), since: Date.now(), tries: 1 }))
+  await writeFile(path, JSON.stringify({ [repo]: { looked: Date.now(), items: [...owed(30, () => '认不出它的票，核不了关没关'), ...owed(8, (i) => '有没推的提交：' + i), ...owed(3, () => 'PR 没合')] } }))
+  const { stdout } = await status()
+  await writeFile(path, was)
+  const lines = stdout.slice(stdout.indexOf('## 该收没收')).split('\n\n')[0]!.split('\n')
+  expect(lines[0]).toContain('41')
+  expect(lines.length).toBeLessThan(8)
+  expect(lines[1]).toMatch(/认不出它的票.* 30/)
+  expect(lines[2]).toMatch(/有没推的提交.* 8/)
+  expect(lines[3]).toMatch(/PR 没合.* 3/)
+})

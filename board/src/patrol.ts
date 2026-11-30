@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import type { board } from '@vercel/board'
 import { liveOrchestratorInRepository, mainCheckoutRealPathOf, stdoutOrNullOnFailure, workerProfileOf } from './dispatch.ts'
 import { reposReadOnEveryUseSoEditsNeedNoRestart } from './impact.ts'
+import { retiringByItselfIsOff } from './owed.ts'
 import { short } from './orchestrator.ts'
 import { boardData, tasksOf } from './views.ts'
 
@@ -167,6 +168,7 @@ export async function retireDueInEveryRepository(dir: string, boardUrl: string, 
   const checkouts = Object.values(await reposReadOnEveryUseSoEditsNeedNoRestart(dir))
   const roots = new Set(await Promise.all(checkouts.map((checkout) => mainCheckoutRealPathOf(checkout))))
   for (const root of roots) {
+    if (retiringByItselfIsOff(dir)) return
     if (!root) continue
     const env = { ...process.env, BOARD_URL: boardUrl, NAWABAN_BOARD_DIR: dir }
     await exec(process.execPath, [CLI, 'retire', '--due', '--yes'], { cwd: root, env, timeout: RETIRING_ONE_REPOSITORY_AT_MOST_MS }).then(
