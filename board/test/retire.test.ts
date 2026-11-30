@@ -453,3 +453,14 @@ it('is run by serve on its own board for every repository, saying what it closed
   expect(await asServeRunsIt(url)).toContain('t88')
   expect(existsSync(cwd)).toBe(false)
 }, 60_000)
+
+it('reads the tickets once however many worktrees have no window', async () => {
+  let asked = 0
+  const counting = await listen((request) => (asked++, team.fetch(request)), 0)
+  const boardUrl = { BOARD_URL: 'http://127.0.0.1:' + (counting.address() as AddressInfo).port + '/api/board' }
+  for (let n = 0; n < 12; n++) await worktreeOf(`many-${n}`)
+  const r = await retire([], boardUrl)
+  counting.close()
+  expect(r.stdout).toContain('认不出它的票')
+  expect(asked).toBeLessThan(12)
+}, 60_000)

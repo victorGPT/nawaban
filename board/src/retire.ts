@@ -226,10 +226,30 @@ async function verdictOn(named: string, s: Surroundings): Promise<Verdict> {
   return draft ? settled(draft) : { window, kept: null, worktree, standing: 'settled' }
 }
 
-async function ticketItsReasonGoesOn(v: Verdict): Promise<MessageView | null> {
+async function namesOfItsTicket(v: Verdict): Promise<string[]> {
   const branch = v.worktree && existsSync(v.worktree) ? (await git(v.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'))?.trim().replace(/^wt\//, '') : null
-  for (const ref of [branch, briefedTicketOf(v.window), v.window.name]) {
-    const task = ref && ref !== 'HEAD' ? await ticketOfTheWorktreeNamed(ref) : null
+  return [...new Set([branch, briefedTicketOf(v.window), v.window.name].filter((ref): ref is string => !!ref && ref !== 'HEAD'))]
+}
+
+async function ticketItsReasonGoesOn(v: Verdict): Promise<MessageView | null> {
+  for (const name of await namesOfItsTicket(v)) {
+    const task = await ticketOfTheWorktreeNamed(name)
+    if (task) return task
+  }
+  return null
+}
+
+type Tickets = () => Promise<Map<string, MessageView>>
+
+function everyTicketReadAtMostOnce(): Tickets {
+  let read: ReturnType<Tickets> | undefined
+  return () => (read ??= all({ state: 'all' }).then((tasks) => new Map(tasks.flatMap((t) => [[t.id, t], [key(t).toUpperCase(), t]] as const))))
+}
+
+async function itsTicket(v: Verdict, tickets: Tickets): Promise<MessageView | null> {
+  const byName = await tickets()
+  for (const name of await namesOfItsTicket(v)) {
+    const task = byName.get(name.toUpperCase()) ?? byName.get(name.replace(REDISPATCH_SUFFIX, '').toUpperCase())
     if (task) return task
   }
   return null
@@ -377,9 +397,9 @@ async function dispatchedWorktreesNobodySitsIn(root: string, windows: Window[]):
 
 const closedForGood = (task: MessageView) => CLOSED_FOR_GOOD.includes(task.task?.state ?? '')
 
-async function windowlessVerdictElseNullWhileItsTicketIsOpen(path: string, root: string): Promise<Verdict | null> {
+async function windowlessVerdictElseNullWhileItsTicketIsOpen(path: string, root: string, tickets: Tickets): Promise<Verdict | null> {
   const v: Verdict = { window: { address: path, name: basename(path).slice(basename(root).length + 1) }, kept: null, worktree: path, standing: 'settled' }
-  const task = await ticketItsReasonGoesOn(v)
+  const task = await itsTicket(v, tickets)
   if (task && !closedForGood(task)) return null
   const kept = task ? ((await worktreeNotDisposableElseNull(path, root)) ?? (await notMergedElseNull(path, root)) ?? (await processInsideElseNull(path))) : lasting('认不出它的票，核不了关没关')
   return { ...v, kept }
@@ -393,26 +413,26 @@ async function removedWindowlessElseWhyNot(v: Verdict, root: string): Promise<Re
   return left
 }
 
-async function windowlessVerdicts(paths: string[], root: string, yes: boolean): Promise<Verdict[]> {
+async function windowlessVerdicts(paths: string[], root: string, yes: boolean, tickets = everyTicketReadAtMostOnce()): Promise<Verdict[]> {
   const verdicts: Verdict[] = []
   for (const path of paths) {
-    const v = await windowlessVerdictElseNullWhileItsTicketIsOpen(path, root)
+    const v = await windowlessVerdictElseNullWhileItsTicketIsOpen(path, root, tickets)
     if (v) verdicts.push(yes && !v.kept ? { ...v, kept: await removedWindowlessElseWhyNot(v, root) } : v)
   }
   return verdicts
 }
 
-async function dueElseNull(v: Verdict, root: string): Promise<Verdict | null> {
+async function dueElseNull(v: Verdict, root: string, tickets: Tickets): Promise<Verdict | null> {
   if (v.standing === 'notAWorker') return null
-  const task = await ticketItsReasonGoesOn(v)
+  const task = await itsTicket(v, tickets)
   if (!task || !closedForGood(task)) return null
   return v.kept || !v.worktree ? v : { ...v, kept: await notMergedElseNull(v.worktree, root) }
 }
 
-async function dueVerdicts(windows: Window[], s: Surroundings, yes: boolean): Promise<Verdict[]> {
+async function dueVerdicts(windows: Window[], s: Surroundings, yes: boolean, tickets: Tickets): Promise<Verdict[]> {
   const verdicts: Verdict[] = []
   for (const w of windows) {
-    const v = await dueElseNull(await verdictOn(w.address, s), s.root)
+    const v = await dueElseNull(await verdictOn(w.address, s), s.root, tickets)
     if (v) verdicts.push(yes && !v.kept ? { ...v, kept: await retireOneElseWhyNot(v, { root: s.root, discardDraft: false, until: Date.now() }) } : v)
   }
   return verdicts
@@ -434,7 +454,8 @@ async function retireDue(root: string, yes: boolean): Promise<Said> {
   const gaveUp = (at: string) => gaveUpOn(before.get(at))
   const tried = inWorktrees.filter((w) => !gaveUp(w.address))
   const s: Surroundings | null = tried.length ? { root, windows, open: await openTickets(), discardDraft: false } : null
-  const verdicts = [...(s ? await dueVerdicts(tried, s, yes) : []), ...(await windowlessVerdicts(paths.filter((p) => !gaveUp(p)), root, yes))]
+  const tickets = everyTicketReadAtMostOnce()
+  const verdicts = [...(s ? await dueVerdicts(tried, s, yes, tickets) : []), ...(await windowlessVerdicts(paths.filter((p) => !gaveUp(p)), root, yes, tickets))]
   const owed = [...inWorktrees.map((w) => w.address), ...paths].filter(gaveUp).map((at) => before.get(at)!)
   for (const v of verdicts) if (v.kept) owed.push(await owedAfter(v, before.get(v.window.address)))
   if (yes) await rememberOwed(dir, root, owed)
