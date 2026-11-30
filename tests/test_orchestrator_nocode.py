@@ -71,6 +71,12 @@ def test_a_codex_patch_to_a_repository_file_is_refused(tmp_path, outside_tmp):
     assert call("apply_patch", patch(str(scratch / "a.py"))).returncode == 0
 
 
+def test_a_patch_whose_text_mentions_a_guarded_command_is_not_a_command(tmp_path, outside_tmp):
+    call, _, _ = terminal(tmp_path, "worker", outside_tmp)
+    for text in ("hc label t1 role=", "gh issue comment 9 --body '进展：x'", "hc kill t1", "gh pr merge 7"):
+        assert call("apply_patch", {"command": f"*** Begin Patch\n*** Update File: a.md\n@@\n+{text}\n*** End Patch\n"}).returncode == 0, text
+
+
 def test_a_subagent_of_the_orchestrator_may_write(tmp_path, outside_tmp):
     call, repo, _ = terminal(tmp_path, "orchestrator", outside_tmp)
     assert call("Edit", {"file_path": str(repo / "src" / "a.py")}, agent_id="a1", agent_type="general-purpose").returncode == 0

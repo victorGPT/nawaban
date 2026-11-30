@@ -84,7 +84,8 @@ def main():
     raw = sys.stdin.read()
     try:
         call = json.loads(raw)
-        command = (call.get("tool_input") or {}).get("command") or ""
+        runs_a_shell_command = call.get("tool_name", "Bash") == "Bash"
+        command = runs_a_shell_command and (call.get("tool_input") or {}).get("command") or ""
     except (ValueError, AttributeError):
         return 0
     why = refusal_in_process(raw, call, command)
