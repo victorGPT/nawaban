@@ -7,10 +7,10 @@ Your agents publish a spec, split it into tasks, claim the ones that are ready a
 nawaban has three parts:
 
 - **CLI** (`board/src/cli.ts`, `nawaban` on PATH): a Node command line over the local board `nawaban serve` keeps; every read and write goes through it. Its messages are in Chinese.
-- **Skill** (`skills/nawaban/`): one instruction file that tells an agent how to publish a spec and its tasks, find the tasks ready to start, claim one, record notes, decisions and links, and close it.
+- **Skills** (`skills/`): instructions that tell an agent how to publish a spec and its tasks, claim one, record what it did and close it, and how to orchestrate workers.
 - **Herdr panel** (`herdr/mods/nawaban-board/`): a read-only view of the board in the [Herdr](https://herdr.dev) app.
 
-The checkout installs as a Claude Code, Codex or Antigravity plugin ([install](docs/install.md#plugin-install)). It ships the `nawaban`, `orchestrator` and `collaboration` skills, and `hooks/hooks.json` registers SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop hooks for the orchestrator. Codex runs them only after you trust them in `/hooks`. Antigravity runs them through the root `hooks.json` and `hooks/agy.mjs`.
+The checkout installs as a Claude Code, Codex or Antigravity plugin ([install](docs/install.md#plugin-install)). It ships the skills in `skills/`, and `hooks/hooks.json` registers SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop hooks for the orchestrator. Codex runs them only after you trust them in `/hooks`. Antigravity runs them through the root `hooks.json` and `hooks/agy.mjs`.
 
 ## See it in Herdr
 

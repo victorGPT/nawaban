@@ -6,7 +6,7 @@ Specs and tickets live on the nawaban board (project `nawaban`), used through it
 
 ### Triage labels
 
-Three labels (`needs-info`, `ready-for-agent`, `ready-for-human`), recorded as `triage: <label>` note events on a task. See `docs/agents/triage-labels.md`.
+See `docs/agents/triage-labels.md`.
 
 ### OKR
 

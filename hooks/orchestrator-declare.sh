@@ -62,7 +62,7 @@ declare_this_session_outside_herdr() {
 owner_typed_the_declaration || exit 0
 if [ -z "$HC_TERMINAL_ID" ]; then
   if ! declare_this_session_outside_herdr; then
-    echo "声明失败：这个会话不在 Herdr 里，项目也不在 Vercel Board 上；没有记下编排者。"
+    echo "声明失败：这个会话不在 Herdr 里，项目也不在看板上；没有记下编排者。"
     exit 0
   fi
   echo "已把会话 ${sid} 记为 ${project} 的编排者（没有 Herdr，按会话认）。"

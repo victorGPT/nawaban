@@ -21,8 +21,8 @@ _Current identifiers_: `close --done`, `close --cancelled`, `close --reopen`
 _Current identifiers_: `event <票> wait`, `event <票> resolve`
 
 **事件**(Event)
-票日志里只增不改的一条：note、status、decision、link。
-_Current identifiers_: `event --kind`
+票日志里只增不改的一条。
+_Current identifiers_: `event <票> <类>`
 
 ## 会话
 
@@ -42,16 +42,16 @@ _Current identifiers_: `status`, `dispatch`, `merge`
 
 **待决策项**(Decision Request)
 交决策者拍板的一件事，简称待决。要写决策事项、关联 KR、背景、至少两条「方案 ｜ 代价 ｜ 单向门或双向门」、建议。缺项或占位就拒。已决只记提炼后的结论。
-_Current identifiers_: `event --kind ask`
+_Current identifiers_: `event <票> ask`
 
 **决策记录**(Decision Record)
 一次选择：决定、背景、否决方案和原因，可选影响。
-_Current identifiers_: `event --kind decision`
+_Current identifiers_: `event <票> decision`
 
 ## OKR
 
 **目标**(Objective)
-决策者定的方向，定性，一句话。agent 用 `o-check` 体检，不擅自写进 `okr.toml`。
+决策者定的方向，定性，一句话。agent 用 `o-check` 体检。
 
 **关键结果**(Key Result)
 O 下带目标值的结果读数。agent 起草，决策者点头。
