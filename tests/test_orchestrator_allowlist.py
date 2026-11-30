@@ -4,7 +4,7 @@ import json, os, subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HOOK = ROOT / "hooks" / "orchestrator-allowlist.sh"
+HOOK = ROOT / "hooks" / "pre-tool.sh"
 
 
 def terminal(tmp_path, role, outside):
@@ -26,7 +26,7 @@ def terminal(tmp_path, role, outside):
 
 
 def refused(r):
-    return r.returncode == 2 and "派 worker 查" in r.stderr
+    return r.returncode == 2 and "nawaban dispatch" in r.stderr
 
 
 def test_the_orchestrator_cannot_search_code_and_is_told_to_send_a_worker(tmp_path, outside_tmp):

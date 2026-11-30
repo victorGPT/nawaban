@@ -300,10 +300,10 @@ it('gives the orchestrator what the web page wrote in full once per session, the
 
 it('holds a close or a merge in a board repository until the ticket declares its impact', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
   const call = (command: string) => ({ cwd: repo, tool_input: { command } })
-  const boardClose = await hook('board-impact-guard.sh', call('vb tasks complete 5'))
+  const boardClose = await hook('pre-tool.sh', call('vb tasks complete 5'))
   expect([boardClose.code, boardClose.err]).toEqual([2, expect.stringContaining('nawaban close')])
   expect(boardClose.err).not.toContain('改用')
-  const tabReachingHookJsonAsBackslashTStillAMerge = await hook('board-impact-guard.sh', call('gh pr\tmerge 7'))
+  const tabReachingHookJsonAsBackslashTStillAMerge = await hook('pre-tool.sh', call('gh pr\tmerge 7'))
   expect([tabReachingHookJsonAsBackslashTStillAMerge.code, tabReachingHookJsonAsBackslashTStillAMerge.err]).toEqual([2, expect.stringContaining('核不了 KR 影响声明')])
 })
 
@@ -317,14 +317,14 @@ it('keeps a worker running while its terminal holds a claimed task, and lets it 
   await nawaban('create', 'R1', '--priority', 'P2', '--title', '收之前要交还', '--project', 'proj')
   await nawaban('claim', 'R1')
 
-  const held = await hook('retire-guard.sh', kill('w-r1'), worker)
+  const held = await hook('pre-tool.sh', kill('w-r1'), worker)
   expect([held.code, held.err]).toEqual([2, expect.stringContaining('终端 t1 还拿着 R1')])
-  expect((await hook('retire-guard.sh', kill('w-other'), worker)).code).toBe(0)
-  const boardDown = await hook('retire-guard.sh', kill('w-r1'), { ...worker, BOARD_URL: 'http://127.0.0.1:9/api/board' })
+  expect((await hook('pre-tool.sh', kill('w-other'), worker)).code).toBe(0)
+  const boardDown = await hook('pre-tool.sh', kill('w-r1'), { ...worker, BOARD_URL: 'http://127.0.0.1:9/api/board' })
   expect([boardDown.code, JSON.parse(boardDown.out).systemMessage]).toEqual([0, expect.stringContaining('放行')])
 
   await nawaban('claim', 'R1', '--release')
-  const released = await hook('retire-guard.sh', kill('w-r1'), worker)
+  const released = await hook('pre-tool.sh', kill('w-r1'), worker)
   expect([released.code, released.out]).toEqual([0, ''])
 })
 
@@ -350,18 +350,18 @@ it('moves a worker\'s task only forward along its milestones and stamps when it 
   const id = await idOf('LP1')
 
   await called({ command: 'git commit -m x' })
-  expect((await hook('progress.sh', afterATool)).out).toBe('')
+  expect((await hook('post-tool.sh', afterATool)).out).toBe('')
   const first = (await liveOf(id))!
   expect(first.milestone).toBe('committed')
 
   await called({ command: 'gh pr create --fill' })
-  await hook('progress.sh', afterATool)
+  await hook('post-tool.sh', afterATool)
   await new Promise((r) => setTimeout(r, 1500))
   expect((await liveOf(id))!.milestone).toBe('committed')
 
   await gapPassed()
   await called({ command: 'ls' })
-  await hook('progress.sh', afterATool)
+  await hook('post-tool.sh', afterATool)
   const later = await liveOf(id, (live) => live.at > first.at || live.milestone !== 'committed')
   expect(later?.milestone ?? 'not rewritten').toBe('committed')
 
@@ -375,12 +375,8 @@ it('moves a worker\'s task only forward along its milestones and stamps when it 
   expect([afterClose.progress, afterClose['progress.at']]).toEqual([undefined, undefined])
 })
 
-it('registers the renewal on every prompt and tool call, and the impact guard before Bash', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+it('runs one command before a tool and one after it', async () => {
   const { hooks } = JSON.parse(await readFile(join(PLUGIN_HOOKS_RUN_AS_CLAUDE_CODE_RUNS_THEM, 'hooks.json'), 'utf8'))
   const names = (event: string) => hooks[event].flatMap((g: { hooks: { command: string }[] }) => g.hooks.map((h) => h.command.split('/').pop()!.replace('"', '')))
-  expect(names('UserPromptSubmit')).toContain('renew.sh')
-  expect(names('PostToolUse')).toContain('renew.sh')
-  expect(names('PostToolUse')).toContain('progress.sh')
-  expect(names('PreToolUse')).toContain('board-impact-guard.sh')
-  expect(names('PreToolUse')).not.toContain('impact-guard.sh')
+  expect([names('PreToolUse'), names('PostToolUse')]).toEqual([['pre-tool.sh'], ['post-tool.sh']])
 })

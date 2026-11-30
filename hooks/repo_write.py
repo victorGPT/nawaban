@@ -226,12 +226,3 @@ def repository_write(d):
     if tool == "Bash":
         return shell_write(tool_input.get("command", ""), cwd)
     return None
-
-
-if __name__ == "__main__":
-    try:
-        what = repository_write(json.load(sys.stdin))
-    except Exception:
-        what = None
-    if what:
-        print(what)
