@@ -220,7 +220,7 @@ const COMMANDS: Record<string, Command> = {
     about: '收做完的 worker：关窗，窗口确认关上后删 worktree；默认只列将收哪些和不收的原因',
     flags: [
       ['--yes', '真收：一个一个来，任何一步失败就停；收不掉的原因记到票上'],
-      ['--wait <时长>', '还在忙的最多等多久，例如 3m，默认不等'],
+      ['--wait <时长>', '会变的原因（在跑、没报状态、读不到）隔一会儿重试，全部窗口合计最多这么久，例如 3m，默认不重试'],
       ['--json', '输出 JSON'],
     ],
     run: (rest) => retire(rest),

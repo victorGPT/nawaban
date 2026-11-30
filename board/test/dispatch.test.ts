@@ -143,7 +143,7 @@ it('starts the worker in its own worktree, briefed to report to the orchestrator
   `)
   const run = r.hc.slice(r.hc.indexOf('run --bg'))
   expect(run).toMatch(/^run --bg --outlive-parent --json --name d-go /)
-  expect(run).toContain(`--name d-go --cwd ${join(tmp, 'repo-d-go')} env NAWABAN_BOARD_DIR=${join(tmp, 'board')} BOARD_URL=${url} claude -n D-GO D-GO --model opus`)
+  expect(run).toContain(`--name d-go --cwd ${join(tmp, 'repo-d-go')} env NAWABAN_BOARD_DIR=${join(tmp, 'board')} BOARD_URL=${url} CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n D-GO D-GO --model opus`)
   expect(run).toContain(`nawaban tell D-GO "完成 PR #<号>"`)
   expect(run).toContain(`nawaban tell D-GO "受阻，详情在票上"`)
   expect(run).toContain('nawaban merge <PR 号>')
@@ -322,8 +322,8 @@ it('dispatches with no task, under --name, and records nothing', async () => {
 })
 
 it.each([
-  { agent: [], model: [], starts: 'claude -n row-default --model opus /pstack:poteto-mode 任务：row-default\n' },
-  { agent: ['--agent', 'claude'], model: ['--model', 'sonnet'], starts: 'claude -n row-claude --model sonnet /pstack:poteto-mode 任务：row-claude\n' },
+  { agent: [], model: [], starts: 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n row-default --model opus /pstack:poteto-mode 任务：row-default\n' },
+  { agent: ['--agent', 'claude'], model: ['--model', 'sonnet'], starts: 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n row-claude --model sonnet /pstack:poteto-mode 任务：row-claude\n' },
   { agent: ['--agent', 'codex'], model: [], starts: 'codex 任务：row-codex\n' },
   { agent: ['--agent', 'codex'], model: ['--model', 'gpt-5.5'], starts: 'codex -m gpt-5.5 任务：row-codex-m\n' },
   { agent: ['--agent', 'agy'], model: [], starts: 'agy -i 任务：row-agy\n' },

@@ -17,7 +17,7 @@ import { all, closeDone, forgetTheClaimOf, live, profile, reclaimedIfItLapsedInM
 import { answer, EXIT, Refused, upstreamAnswer, type Said } from './said.ts'
 
 const exec = promisify(execFile)
-const RETIRE_WAITS_FOR_THE_WORKER_TO_FINISH_ITS_TURN = '3m'
+const RETIRE_RETRIES_WHILE_THE_WORKER_OR_THE_MACHINE_IS_BUSY_FOR = '30m'
 const USAGE = `用法：nawaban merge <PR 号> [--kr "<KR 名>=<后值> 实测|预计"]...`
 const PR_FIELDS = 'number,state,url,title,body,headRefName,headRefOid,files,statusCheckRollup,comments,mergeCommit'
 const NO_BLOCKER_REVIEW_LINE = /(?:review|评审结论)[:：]\s*无挡/i
@@ -465,7 +465,7 @@ async function report(o: Outcome, r: Run): Promise<Said> {
   if (unrecorded) return unfinished(r, { kind: 'mergedButUnfinished', left: `${unrecorded}，worker 没收` })
   const said = { done: lineOf(o, r.n), json: { pr: Number(r.n), ticket: r.task?.labels.key ?? null, did: o.did, retired: o.thenRetire } }
   if (!o.thenRetire) return said
-  const notStarted = await failureElseNull('hc', ['run', '--bg', '--rm', '--no-notify', '--no-parent', '--cwd', r.root!, 'env', ...envReachingThisBoardWithoutToken(), 'node', CLI, 'retire', o.thenRetire, '--yes', '--wait', RETIRE_WAITS_FOR_THE_WORKER_TO_FINISH_ITS_TURN])
+  const notStarted = await failureElseNull('hc', ['run', '--bg', '--rm', '--no-notify', '--no-parent', '--cwd', r.root!, 'env', ...envReachingThisBoardWithoutToken(), 'node', CLI, 'retire', o.thenRetire, '--yes', '--wait', RETIRE_RETRIES_WHILE_THE_WORKER_OR_THE_MACHINE_IS_BUSY_FOR])
   return notStarted ? unfinished(r, { kind: 'mergedButUnfinished', left: `起不来收 worker 的 retire：${notStarted}，重跑 merge 会再收` }) : said
 }
 

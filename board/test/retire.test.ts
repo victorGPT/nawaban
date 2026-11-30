@@ -36,6 +36,8 @@ else if (verb === 'read') console.log(read(address).screen)
 else if (verb === 'kill') {
   const t = read(address)
   fs.appendFileSync(process.env.HC_LOG, 'worktree at kill: ' + fs.existsSync(t.cwd) + '\\n')
+  const failedOnce = path.join(dir, '..', 'kill-failed-once-' + address)
+  if (process.env.HC_KILL_FAILS_ONCE === address && !fs.existsSync(failedOnce)) { fs.writeFileSync(failedOnce, ''); console.error('busy'); process.exit(1) }
   if (process.env.HC_KILL_FAIL === address) { console.error('no such terminal'); process.exit(1) }
   if (process.env.HC_KILL_IGNORED !== address) fs.writeFileSync(fileOf(address), JSON.stringify({ ...t, state: 'finished' }))
   if (process.env.HC_KILL_DIRTIES === address) fs.writeFileSync(path.join(t.cwd, 'late.txt'), 'x')
@@ -249,3 +251,64 @@ it('keeps a worktree that turned dirty while its window closed', async () => {
   expect(r.code).toBe(1)
   expect(existsSync(join(cwd, 'late.txt'))).toBe(true)
 })
+
+const turns = async (address: string, over: object, ms: number) => {
+  await new Promise((wake) => setTimeout(wake, ms))
+  await file(address, { ...JSON.parse(await readFile(join(terminals, `${address}.json`), 'utf8')), ...over })
+}
+
+it.each([
+  ['was running', { status: { state: 'working' } }, { status: { state: 'done' } }],
+  ['reported no status', { status: null }, { status: { state: 'idle' } }],
+  ['hid its input box', { screen: 'compacting' }, { screen: EMPTY_PROMPT }],
+])('retires by itself a worker that %s when it looked first, once that passes', async (what, before, after) => {
+  const address = `t5${what.length}`
+  const cwd = await worker(address, `later-${what.length}`, before)
+  const [r] = await Promise.all([retire([address, '--yes', '--wait', '60s']), turns(address, after, 3_000)])
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(killed(r.hc)).toEqual([address])
+  expect(existsSync(cwd)).toBe(false)
+}, 90_000)
+
+it('kills again a window whose first kill failed, having looked at it again', async () => {
+  const cwd = await worker('t56', 'kill-once')
+  const r = await retire(['t56', '--yes', '--wait', '60s'], { HC_KILL_FAILS_ONCE: 't56' })
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(killed(r.hc)).toEqual(['t56', 't56'])
+  expect(existsSync(cwd)).toBe(false)
+}, 90_000)
+
+it('looks again when the board fails to answer, until it does', async () => {
+  let refusals = 3
+  const busy = await listen((request) => (refusals-- > 0 ? Promise.resolve(new Response('busy', { status: 503 })) : team.fetch(request)), 0)
+  const cwd = await worker('t57', 'board-busy')
+  const r = await retire(['t57', '--yes', '--wait', '60s'], { BOARD_URL: `http://127.0.0.1:${(busy.address() as AddressInfo).port}/api/board` })
+  busy.close()
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(refusals).toBeLessThan(0)
+  expect(existsSync(cwd)).toBe(false)
+}, 90_000)
+
+it('waits once for all of them, not once for each, and not at all for a reason that stays', async () => {
+  for (const n of ['1', '2', '3', '4', '5', '6']) await worker(`t6${n}`, `busy-${n}`, { status: { state: 'working' } })
+  const began = Date.now()
+  const r = await retire(['--yes', '--wait', '8s'])
+  expect([r.code, killed(r.hc)]).toEqual([0, []])
+  expect(Date.now() - began).toBeLessThan(6 * 8_000)
+  for (const n of ['1', '2', '3', '4', '5', '6']) await rm(join(terminals, `t6${n}.json`))
+  await worker('t67', 'stays', { screen: '────\n❯ 等我想一下\n────\n' })
+  const again = Date.now()
+  expect(reasonFor((await retire(['--yes', '--wait', '10m'])).stdout, 't67')).toContain('输入框')
+  expect(Date.now() - again).toBeLessThan(60_000)
+}, 120_000)
+
+it('gives up on a board that never answers', async () => {
+  const silent = await listen(() => new Promise<Response>(() => {}), 0)
+  const cwd = await worker('t68', 'board-silent')
+  const r = await retire(['t68', '--yes', '--wait', '1s'], { BOARD_URL: `http://127.0.0.1:${(silent.address() as AddressInfo).port}/api/board` })
+  silent.closeAllConnections()
+  silent.close()
+  expect(r.code).toBe(1)
+  expect(killed(r.hc)).toEqual([])
+  expect(existsSync(cwd)).toBe(true)
+}, 150_000)
