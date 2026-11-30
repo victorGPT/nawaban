@@ -16,7 +16,7 @@ import { EVENTS_THAT_END_A_CLAIM } from './views.ts'
 import { refuseAClaimGithubAssignedToSomeoneElse, sayOnGithubToo, wantStateOnGithubToo } from './github-push.ts'
 
 const LEASE = '1h'
-const PAGE = 50
+const PAGE = 500
 const PROFILE_NAME = /^[A-Za-z][A-Za-z0-9-]{0,31}$/
 const SESSION_PREFIX_LENGTH = 8
 export const BODY_FROM_STDIN = '-'

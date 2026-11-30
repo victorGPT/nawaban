@@ -49,7 +49,7 @@ const SCORE_PLACES = 2
 const STILL_ROUNDS_TO_STOP = 2
 const SPRINT_ROUNDS_TO_STOP = 5
 export const HARD_STOP_EXIT = 3
-const THREADS_PAGE = 500
+const MESSAGES_PAGE = 500
 const ID_HASH_LENGTH = 32
 const NOT_COMMITTED = '未提交'
 export const FAILED = ''
@@ -603,15 +603,20 @@ function keptOf(m: MessageView): KeptReading[] {
   ]
 }
 
+const BEFORE_EVERY_MESSAGE = '0'
+
 async function wholeThreadsRootFirst(team: Team, channel: string, text?: string) {
-  const out: MessageView[][] = []
-  for (let page = await team.threads({ channel, text, limit: THREADS_PAGE }); ; page = await team.threads({ channel, text, limit: THREADS_PAGE, before: page.older! })) {
-    for (const t of page.threads) {
-      const { message, replies } = await team.thread(t.message.id)
-      out.push([message, ...replies])
+  const threads = new Map<string, MessageView[]>()
+  for (let after = BEFORE_EVERY_MESSAGE; ; ) {
+    const { messages, cursor } = await team.channel(channel).messages({ after, limit: MESSAGES_PAGE })
+    for (const m of messages) {
+      const root = m.re ?? m.id
+      threads.set(root, [...(threads.get(root) ?? []), m])
     }
-    if (!page.older) return out
+    if (messages.length < MESSAGES_PAGE) break
+    after = cursor
   }
+  return [...threads.values()].filter((thread) => text === undefined || thread.some((m) => m.text.toLowerCase().includes(text)))
 }
 
 export async function load(team: Team, project: string) {

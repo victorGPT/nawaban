@@ -7,12 +7,11 @@ import type { board } from '@vercel/board'
 import { mainCheckoutRealPathOf, terminalsThatMayBeWorkers } from './dispatch.ts'
 import { projectOfThisRepository, reposReadOnEveryUseSoEditsNeedNoRestart } from './impact.ts'
 import { boardDirAsConfiguredWhenAsked } from './server.ts'
-import { seenOf } from './merge.ts'
-import { all, key, tiersAcrossEveryProjectSoATicketBlockingAnotherProjectsRisesToo } from './tasks.ts'
+import { key, tiersAcrossEveryProjectSoATicketBlockingAnotherProjectsRisesToo } from './tasks.ts'
 import { byTier, tierOf, tiersRaisedToWhatTheyBlock, VISIBLE_BUG, type Tier } from './priority.ts'
 import { gapToTargetOf, okrData } from './okr.ts'
 import { answer, orRefusal, Refused } from './said.ts'
-import { boardData, tasksOf } from './views.ts'
+import { boardKeptByServe, tasksOf } from './views.ts'
 import { openInboxItems, pageText, webAnswers, type InboxItem, type WebAnswer } from './page.ts'
 
 type Team = ReturnType<typeof board>
@@ -28,6 +27,8 @@ type Row = {
   created_at: number
   active_at: number
   claimed_at: number | null
+  terminal?: string | null
+  dispatched?: { terminal: string; at: string } | null
   done_at?: number | null
   progress?: { body: string; at: number } | null
   waiting?: string | null
@@ -185,7 +186,7 @@ export function status(argv: string[], team: Team, dir: string): Promise<number>
       return whatThisSessionHasNotSeenPrinted(team, project, dir, values.unseen)
     }
     return answer(argv, async () => {
-      const [data, fromThePage, gapOfKr, tierOfKey] = await Promise.all([boardData(team, project), whatThePageWrote(team, project), krGapsOfTheProjectsRepoElseNone(team, dir, project), tiersByKeyAcrossEveryProject()])
+      const [data, fromThePage, gapOfKr, tierOfKey] = await Promise.all([boardKeptByServe(team, dir, project), whatThePageWrote(team, project), krGapsOfTheProjectsRepoElseNone(team, dir, project), tiersByKeyAcrossEveryProject()])
       const workers = await liveWorkersText(data as Data, project)
       return { shown: [indexText(data as Data, project ?? '看板', undefined, { gapOfKr, tierOfKey }), workers, fromThePage].filter(Boolean).join('\n\n'), json: data }
     })
@@ -207,8 +208,8 @@ async function liveWorkersText(data: Data, project?: string): Promise<string> {
   const root = project ? await mainCheckoutRealPathOf(process.cwd()) : null
   const terminals = root ? await terminalsThatMayBeWorkers(root) : []
   if (!terminals.length) return ''
-  const seen = await Promise.all((await all({ channel: project, state: 'open' })).map(seenOf))
-  const keysHeldBy = (terminal: string) => seen.filter((s) => s.terminal === terminal).map((s) => key(s.task))
+  const open = data.columns.flatMap((c) => c.tasks).filter((t) => t.status !== 'done')
+  const keysHeldBy = (terminal: string) => open.filter((t) => (t.terminal ?? t.dispatched?.terminal) === terminal).map((t) => bare(t.id))
   const workers = terminals.filter((t) => t.inAWorktree || keysHeldBy(t.address).length)
   if (!workers.length) return ''
   const rows = new Map(data.columns.flatMap((c) => c.tasks).map((t) => [bare(t.id), t]))

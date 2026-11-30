@@ -5,10 +5,11 @@ import { basename, dirname, join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { board, type MessageView } from '@vercel/board'
 import { accountElseNull } from './github-account.ts'
-import { lastDispatchReplyOf, mainCheckoutRealPathOf, msOf, REDISPATCH_SUFFIX, removedWorktreeOf, stdoutOrNullOnFailure, terminalOf, workerProfileOf, type Terminal } from './dispatch.ts'
+import { mainCheckoutRealPathOf, msOf, REDISPATCH_SUFFIX, removedWorktreeOf, stdoutOrNullOnFailure, terminalOf, workerProfileOf, type Terminal } from './dispatch.ts'
 import { all, everyReplyOf, key, live, profile, resolve, state } from './tasks.ts'
 import { answer, EXIT, Refused, type Said } from './said.ts'
-import { EVENTS_THAT_END_A_CLAIM } from './views.ts'
+import { boardDirAsConfiguredWhenAsked } from './server.ts'
+import { boardKeptByServe, EVENTS_THAT_END_A_CLAIM } from './views.ts'
 
 const exec = promisify(execFile)
 const AGENT_PROGRAMS = ['claude', 'codex', 'agy']
@@ -38,12 +39,10 @@ async function liveWindows(): Promise<Window[]> {
 }
 
 async function openTickets(): Promise<Open[]> {
-  return Promise.all(
-    (await all({ state: 'open' })).map(async (task) => {
-      const at = lastDispatchReplyOf(await everyReplyOf(task.id))
-      return { task, dispatch: at && { terminal: at.dispatched.terminal, at: at.reply.createdAt } }
-    }),
-  )
+  const open = await all({ state: 'open' })
+  const { columns } = await boardKeptByServe(board(), boardDirAsConfiguredWhenAsked())
+  const dispatched = new Map((columns as { tasks: { thread?: string; dispatched?: Open['dispatch'] }[] }[]).flatMap((c) => c.tasks).map((t) => [t.thread, t.dispatched ?? null]))
+  return open.map((task) => ({ task, dispatch: dispatched.get(task.id) ?? null }))
 }
 
 async function surroundings(root: string): Promise<Surroundings> {

@@ -805,10 +805,10 @@ describe('what a declaration registered, and when, decides whether it is judged'
 
 describe('reading one ticket’s declarations off the board', () => {
   const message = (id: number, blocks: { schema: string; version: number; data: unknown }[] = []) =>
-    ({ id: String(id), createdAt: `2026-11-25T00:00:0${id}.000Z`, labels: { key: 'T' }, blocks }) as unknown as MessageView
+    ({ id: String(id), re: id === 1 ? null : '1', text: 'nawaban-impact', createdAt: `2026-11-25T00:00:0${id}.000Z`, labels: { key: 'T' }, blocks }) as unknown as MessageView
   const loaded = async (replies: MessageView[]) => {
     const root = message(1)
-    const fake = { threads: async ({ channel }: { channel: string }) => ({ threads: channel === 'p' ? [{ message: root }] : [] }), thread: async () => ({ message: root, replies }) }
+    const fake = { channel: (name: string) => ({ messages: async () => ({ messages: name === 'p' ? [root, ...replies] : [], cursor: '1' }) }) }
     return [...(await load(fake as unknown as Parameters<typeof load>[0], 'p')).declared.values()].flat()
   }
 

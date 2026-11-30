@@ -109,12 +109,9 @@ export function keptReads(dir: string, landed: Landed, now = () => Date.now()) {
       } else if (stale(e)) void inTheBackground(key, e)
       return answered(e.read!) as T
     },
-    async moved(group: string) {
+    moved(group: string) {
       generations.set(group, generationOf(group) + 1)
       for (const [key, e] of entries) if (now() - e.wanted >= STILL_WANTED_FOR_MS && !e.running) entries.delete(key)
-      const wanted = [...entries].filter(([, e]) => e.group === group)
-      const changed = await Promise.all(wanted.map(([key, e]) => refresh(key, e).catch((error) => (console.error(`reading ${key} failed:`, error), false))))
-      return changed.some(Boolean)
     },
   }
 }
