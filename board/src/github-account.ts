@@ -137,7 +137,21 @@ const SEGMENT_START = /[;&|\n`]/
 const GH_ANYWHERE = /(?<![\w./-])gh(?=[ \t])/g
 const CHANGES_DIRECTORY = /(?<![\w./-])(?:cd|pushd)(?:[ \t]+([^\s;&|)]+))?/g
 const PROVEN_ASSIGNMENT = (account: string) => new RegExp(`(?<![\\w])GH_TOKEN="?\\$\\(gh auth token --user ${account}\\)"?(?=\\s)`)
+const PROVEN_EXPORT = (account: string) => new RegExp(`(^|[;\\n]|&&)[ \\t]*export GH_TOKEN="?\\$\\(gh auth token --user ${account}\\)"?[ \\t]*(?=(;|\\n|&&))`, 'g')
+const MAY_SKIP_OR_SCOPE_THE_EXPORT = /(?:^|[;\n&|])\s*(?:if|for|while|until|case|select|function)\b|[{}]|(?<!\$)\(|\|\|/
+const ENDS_AN_AND_CHAIN = /[;\n|]|(?<!&)&(?!&)/
 const TOKEN_ASSIGNMENT = /\b(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)=/g
+
+function exportedByAProvenLineThatAlwaysRanBefore(blanked: string, at: number, account: string): boolean {
+  const before = blanked.slice(0, at)
+  const found = [...before.matchAll(PROVEN_EXPORT(account))]
+  if (found.length !== 1 || MAY_SKIP_OR_SCOPE_THE_EXPORT.test(before.replaceAll(/\$\([^)]*\)/g, ''))) return false
+  const [export_] = found as [RegExpMatchArray]
+  const end = export_.index! + export_[0].length
+  const skippedWhenWhatPrecedesItFails = export_[1] === '&&'
+  if (skippedWhenWhatPrecedesItFails && ENDS_AN_AND_CHAIN.test(before.slice(end))) return false
+  return !TOKEN_SET_OUTSIDE_A_PROVEN_PREFIX.test(before.slice(0, export_.index!) + before.slice(end))
+}
 
 function directoryTheCommandIsInAt(cmd: string, blanked: string, at: number, cwd: string): string | null {
   const last = [...blanked.slice(0, at).matchAll(CHANGES_DIRECTORY)].at(-1)
@@ -204,6 +218,7 @@ export async function whyThisGhWriteMustNotRun(typed: string, cwd: string, board
     const assignments = (lead.match(TOKEN_ASSIGNMENT) ?? []).length
     if (assignments === 1 && (lead.match(/\bGH_TOKEN\b/g) ?? []).length === 1 && PROVEN_ASSIGNMENT(account).test(lead)) continue
     if (assignments) return `gh 写操作前面的 token 赋值证明不了是 ${account}。${howTo}`
+    if (exportedByAProvenLineThatAlwaysRanBefore(blanked, leadStart, account)) continue
     if (TOKEN_SET_OUTSIDE_A_PROVEN_PREFIX.test(blanked.replaceAll(/\$\(gh auth token --user [\w-]+\)/g, ''))) return `命令里改了 gh 的 token 或账号，核不了这次 gh 写操作用的是谁。${howTo}`
     const effective = await stdoutElseNull('gh', ['auth', 'token'])
     const declared = await stdoutElseNull('gh', ['auth', 'token', '--user', account])

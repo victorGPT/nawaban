@@ -142,7 +142,12 @@ it('starts each line of a ticket with its KEY, and refuses with what to do next'
     {
       "code": 2,
       "err": "✗ 多出来的位置参数：p-list
-      加 --help 看这个动词的参数
+    用法：nawaban list
+    票，一行一张
+      --project <项目>  只列这个项目；不带就列全部
+      --parent <票>     只列这张票下的
+      --frontier        只列可开工的
+      --json            输出 JSON
     ",
       "out": "",
     }
@@ -190,7 +195,12 @@ it('starts each line of a ticket with its KEY, and refuses with what to do next'
     {
       "code": 2,
       "err": "✗ 多出来的位置参数：p-list
-      加 --help 看这个动词的参数
+    用法：nawaban status
+    现在要管的：待决、停滞、进行中、可开工
+      --project <项目>  只看这个项目，末尾接上网页已答和收件箱；缺省是当前仓库的，不在仓库里看全部
+      --line            只打印待决提示行，从标准输入读 Stop 钩子输入，Stop 钩子用
+      --unseen <会话>   只打印这个会话没见过的网页已答和收件箱，提示词钩子用
+      --json            输出 JSON
     ",
       "out": "",
     }

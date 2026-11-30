@@ -18,7 +18,6 @@ const BEFORE_POSITIONALS_ONLY = '--'
 const argsBeforePositionalsOnly = (argv: string[]) => (argv.includes(BEFORE_POSITIONALS_ONLY) ? argv.slice(0, argv.indexOf(BEFORE_POSITIONALS_ONLY)) : argv)
 const wantsJson = (argv: string[]) => argsBeforePositionalsOnly(argv).includes('--json')
 
-const ASK_FOR_HELP = '加 --help 看这个动词的参数'
 const MISREAD: Record<string, string> = {
   ERR_PARSE_ARGS_UNKNOWN_OPTION: '不认识的参数',
   ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL: '多出来的位置参数',
@@ -43,7 +42,7 @@ function say(json: boolean, said: Said): number {
 function refusal(json: boolean, error: unknown): number {
   const code = exitOf(error)
   const why = whyOf(error)
-  const next = error instanceof Refused ? error.next : misread(error) ? ASK_FOR_HELP : undefined
+  const next = error instanceof Refused ? error.next : undefined
   process.stderr.write((json ? JSON.stringify({ error: why, ...(next ? { next } : {}), code }) : [`✗ ${why}`, ...(next ? [`  ${next}`] : [])].join('\n')) + '\n')
   return code
 }
