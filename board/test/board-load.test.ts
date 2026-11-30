@@ -8,6 +8,8 @@ import { beforeEach, expect, it } from 'vitest'
 import { board } from '@vercel/board'
 import { local } from '@vercel/board/backend-local'
 import { registerSchemas } from '../src/schemas.ts'
+import { pushRepo, type Poster } from '../src/github-push.ts'
+import { settleIssueTasks } from '../src/github-tasks.ts'
 import { listen, site, verifier } from '../src/server.ts'
 import { boardData, tasksOf } from '../src/views.ts'
 
@@ -123,4 +125,53 @@ it('answers json, status and retire from one read of the kept board, however man
   }
   expect(JSON.parse((await ran('json', 'board', '--project', 'proj')).out).columns[0].tasks).toHaveLength(OPEN_TICKETS)
   server.close()
+})
+
+const REPO = 'acme/proj'
+const ISSUES = 30
+const refusesEveryCall = (name: string) => async () => {
+  throw new Error(`${name} must not be asked`)
+}
+const posterThatMustNotBeAsked = new Proxy({} as Poster, { get: (_, name) => refusesEveryCall(String(name)) })
+const issueThreads = async () => {
+  const roots = []
+  for (let n = 1; n <= ISSUES; n++) roots.push(await team.post('proj', { text: `issue ${n}`, labels: { issue: `${REPO}#${n}`, state: 'open' } }))
+  return roots
+}
+async function turnsGivenToWaitingRequestsDuring(work: () => Promise<unknown>) {
+  let turns = 0
+  let working = true
+  const turn = () => {
+    turns++
+    if (working) setImmediate(turn)
+  }
+  setImmediate(turn)
+  await work()
+  working = false
+  return turns
+}
+
+it('lets waiting requests in between the issues of a push round and of a settle round', async () => {
+  for (const root of await issueThreads()) await team.reply(root.id, '岳说的一句话')
+  expect(await turnsGivenToWaitingRequestsDuring(() => settleIssueTasks(team, 'proj', REPO, Array.from({ length: ISSUES }, (_, n) => ({ number: n + 1 }))))).toBeGreaterThanOrEqual(ISSUES)
+  expect(await turnsGivenToWaitingRequestsDuring(() => pushRepo(team, 'proj', REPO, posterThatMustNotBeAsked))).toBeGreaterThanOrEqual(ISSUES)
+})
+
+it('lists no tasks, and reads only threads someone replied in, to find what a push round sends', async () => {
+  const [talked] = await issueThreads()
+  await team.reply(talked!.id, '岳说的一句话')
+  const { task: reopened } = await team.tasks.create('proj', { text: '重开的', labels: { 'issue-root': talked!.id } })
+  await team.reply(reopened.id, '重开后的一句话')
+  const read: string[] = []
+  let listed = 0
+  const counted = new Proxy(team, {
+    get: (t, name) =>
+      name === 'tasks'
+        ? { ...t.tasks, list: (...args: Parameters<typeof t.tasks.list>) => (listed++, t.tasks.list(...args)) }
+        : name === 'thread'
+          ? (...args: Parameters<typeof t.thread>) => (read.push(args[0]), t.thread(...args))
+          : Reflect.get(t, name, t),
+  })
+  expect(await pushRepo(counted, 'proj', REPO, posterThatMustNotBeAsked)).toEqual({ unpushed: 0 })
+  expect({ read: read.sort(), listed }).toEqual({ read: [talked!.id, reopened.id].sort(), listed: 0 })
 })
