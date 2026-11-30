@@ -352,8 +352,8 @@ it('never kills a terminal whose program is no longer the one it looked at', asy
 
 const due = async (extra: Record<string, string> = {}) => retire(['--due', '--yes'], extra)
 const owedFor = (out: string, at: string) => (out.split('该收没收')[1] ?? '').split('\n').find((l) => l.trim().startsWith(at)) ?? ''
-const status = () =>
-  exec('node', [CLI, 'status', '--project', 'repo'], { cwd: repo, env: { ...process.env, PATH: tmp + ':' + process.env.PATH, BOARD_URL: url, BOARD_TOKEN: SECRET, NAWABAN_BOARD_DIR: join(tmp, 'board'), HC_TERMINALS: terminals, HC_LOG: log } })
+const status = (args = ['--project', 'repo'], cwd = repo) =>
+  exec('node', [CLI, 'status', ...args], { cwd, env: { ...process.env, PATH: tmp + ':' + process.env.PATH, BOARD_URL: url, BOARD_TOKEN: SECRET, NAWABAN_BOARD_DIR: join(tmp, 'board'), HC_TERMINALS: terminals, HC_LOG: log } })
 
 it('closes by itself only what its ticket says is over: closed, merged, clean and idle', async () => {
   const over = await worker('t80', 'due-over')
@@ -384,6 +384,7 @@ it('leaves one with work uncommitted, unpushed, a ticket held, or a run going, a
   expect(killed(r.hc)).toEqual([])
   const { stdout } = await status()
   for (const [a, why] of [['t83', '没提交'], ['t84', '没推'], ['t85', '还持 DUE-OTHER'], ['t86', '在跑']] as const) expect(stdout).toMatch(new RegExp('^- ' + a + ' .*等了 0 分钟：.*' + why, 'm'))
+  expect((await status([], tmp)).stdout).toMatch(/^- t83 .*没提交/m)
   await rm(join(dirty, 'a.txt'))
   const later = await due()
   expect(killed(later.hc)).toEqual(['t83'])

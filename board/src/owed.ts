@@ -17,6 +17,12 @@ const everyRepository = (dir: string): Promise<Record<string, Looked>> =>
 
 export const owedIn = async (dir: string, root: string): Promise<Looked> => (await everyRepository(dir))[root] ?? { looked: null, items: [] }
 
+export async function owedEverywhere(dir: string): Promise<Looked> {
+  const repositories = Object.values(await everyRepository(dir))
+  const looks = repositories.flatMap((r) => (r.items.length && r.looked !== null ? [r.looked] : []))
+  return { looked: looks.length ? Math.min(...looks) : null, items: repositories.flatMap((r) => r.items) }
+}
+
 export async function rememberOwed(dir: string, root: string, items: Owed[]) {
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const path = join(dir, OWED_FILE)

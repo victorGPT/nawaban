@@ -11,7 +11,7 @@ import { key, tiersAcrossEveryProjectSoATicketBlockingAnotherProjectsRisesToo } 
 import { byTier, tierOf, tiersRaisedToWhatTheyBlock, VISIBLE_BUG, type Tier } from './priority.ts'
 import { gapToTargetOf, okrData } from './okr.ts'
 import { answer, orRefusal, Refused } from './said.ts'
-import { owedIn, owedText } from './owed.ts'
+import { owedEverywhere, owedIn, owedText } from './owed.ts'
 import { boardKeptByServe, tasksOf } from './views.ts'
 import { openInboxItems, pageText, webAnswers, type InboxItem, type WebAnswer } from './page.ts'
 
@@ -189,7 +189,7 @@ export function status(argv: string[], team: Team, dir: string): Promise<number>
     return answer(argv, async () => {
       const [data, fromThePage, gapOfKr, tierOfKey] = await Promise.all([boardKeptByServe(team, dir, project), whatThePageWrote(team, project), krGapsOfTheProjectsRepoElseNone(team, dir, project), tiersByKeyAcrossEveryProject()])
       const root = project ? ((await repositoryOfProject(project)) ?? (await mainCheckoutRealPathOf(process.cwd()))) : null
-      const owed = root ? await owedIn(dir, root) : { looked: null, items: [] }
+      const owed = root ? await owedIn(dir, root) : project ? { looked: null, items: [] } : await owedEverywhere(dir)
       const workers = await liveWorkersText(data as Data, project)
       return { shown: [indexText(data as Data, project ?? '看板', undefined, { gapOfKr, tierOfKey }), workers, owedText(owed), fromThePage].filter(Boolean).join('\n\n'), json: owed.items.length ? { ...data, notRetired: owed.items } : data }
     })
