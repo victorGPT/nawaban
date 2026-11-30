@@ -48,6 +48,7 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
   const [selected, setSelected] = createSignal('')
   const [detailOpen, setDetailOpen] = createSignal(false)
   let inFlight = false
+  let round = 0
   let wanted: string[] | null = null
   const landed = (r: ProjectRead) => {
     setReads((all) => ({ ...all, [r.name]: r }))
@@ -57,9 +58,11 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
     wanted = names
     if (inFlight) return
     inFlight = true
+    const mine = ++round
     const asked = wanted
     wanted = null
-    Promise.all(asked.map((name) => readProject(name).then(landed))).finally(() => {
+    Promise.all(asked.map((name) => readProject(name).then((r) => mine === round && landed(r)))).finally(() => {
+      if (mine !== round) return
       inFlight = false
       if (wanted) readOnceAtATimeKeepingOnlyTheLatestAsk(wanted)
     })
@@ -82,8 +85,9 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
     }
   })
   const nothingButRefusals = () => {
-    const present = props.projects.map((name) => reads()[name]).filter((r): r is ProjectRead => !!r)
-    return present.length === props.projects.length && present.every((p) => troubleOf(p.refused, false)) ? (present[0]?.refused ?? null) : null
+    const landed = props.projects.map((name) => reads()[name])
+    const nothingToShow = !reading()?.items.length && landed.every((p) => p && troubleOf(p.refused, false))
+    return nothingToShow ? (landed[0]?.refused ?? null) : null
   }
   const readAgainWithoutAwaitingTheLast = () => {
     inFlight = false
@@ -111,7 +115,8 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
           when={items().length}
           fallback={
             <ListPane>
-              <PageHead title={stillReading() ? '读取中…' : '没有要你定的'} meta={stillReading()}>{picker()}</PageHead>
+              <PageHead title={stillReading() ? '待决' : '没有要你定的'} meta={stillReading()}>{picker()}</PageHead>
+              <Show when={stillReading()}><Reading onRetry={readAgainWithoutAwaitingTheLast} /></Show>
               <For each={reading()!.failures}>{(f) => <EmptyLine error>{f}</EmptyLine>}</For>
             </ListPane>
           }
