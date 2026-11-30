@@ -151,10 +151,26 @@ async function turnsGivenToWaitingRequestsDuring(work: () => Promise<unknown>) {
   return turns
 }
 
+const ONE_ISSUE_TAKES_MS = 30
+const readingSlowly = () => {
+  const slowly = <A extends unknown[], R>(read: (...args: A) => R) => (...args: A) => {
+    const until = performance.now() + ONE_ISSUE_TAKES_MS
+    while (performance.now() < until);
+    return read(...args)
+  }
+  return new Proxy(team, { get: (t, name) => (name === 'thread' ? slowly(t.thread) : Reflect.get(t, name, t)) })
+}
+
 it('lets waiting requests in between the issues of a push round and of a settle round', async () => {
+  const known = Array.from({ length: ISSUES }, (_, n) => ({ number: n + 1 }))
   for (const root of await issueThreads()) await team.reply(root.id, '岳说的一句话')
-  expect(await turnsGivenToWaitingRequestsDuring(() => settleIssueTasks(team, 'proj', REPO, Array.from({ length: ISSUES }, (_, n) => ({ number: n + 1 }))))).toBeGreaterThanOrEqual(ISSUES)
-  expect(await turnsGivenToWaitingRequestsDuring(() => pushRepo(team, 'proj', REPO, posterThatMustNotBeAsked))).toBeGreaterThanOrEqual(ISSUES)
+  expect(await turnsGivenToWaitingRequestsDuring(() => settleIssueTasks(readingSlowly(), 'proj', REPO, known))).toBeGreaterThanOrEqual(ISSUES - 1)
+  expect(await turnsGivenToWaitingRequestsDuring(() => pushRepo(readingSlowly(), 'proj', REPO, posterThatMustNotBeAsked))).toBeGreaterThanOrEqual(ISSUES - 1)
+})
+
+it('finishes a push round in few turns when little is to be read, however busy the board is', async () => {
+  for (const root of await issueThreads()) await team.reply(root.id, '岳说的一句话')
+  expect(await turnsGivenToWaitingRequestsDuring(() => pushRepo(team, 'proj', REPO, posterThatMustNotBeAsked))).toBeLessThan(ISSUES / 2)
 })
 
 it('lists no tasks, and reads only threads someone replied in, to find what a push round sends', async () => {

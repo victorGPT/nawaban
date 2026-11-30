@@ -230,8 +230,7 @@ async function closeThenRemoveElseWhyNot(v: Verdict, root: string): Promise<stri
   return unremoved ? `窗口已关，worktree ${v.worktree} 没删成：${unremoved}` : null
 }
 
-async function verdictOnceItSettles(address: string, root: string, waitMs: number): Promise<Verdict> {
-  const until = Date.now() + waitMs
+async function verdictOnceItSettles(address: string, root: string, until: number): Promise<Verdict> {
   for (;;) {
     const v = await verdictOn(address, await surroundings(root))
     if (!v.kept || Date.now() >= until) return v
@@ -250,7 +249,8 @@ export function retire(argv: string[]): Promise<number> {
     const waitMs = msOf(values.wait)
     const addresses = positionals.length ? positionals : (await liveWindows()).map((w) => w.address)
     const verdicts: Verdict[] = []
-    if (waitMs) for (const a of addresses) verdicts.push(await verdictOnceItSettles(a, root, waitMs))
+    const allWaitUntil = Date.now() + waitMs
+    if (waitMs) for (const a of addresses) verdicts.push(await verdictOnceItSettles(a, root, allWaitUntil))
     else {
       const s = await surroundings(root)
       for (const a of addresses) verdicts.push(await verdictOn(a, s))
