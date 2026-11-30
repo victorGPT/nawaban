@@ -1,22 +1,10 @@
 # Release and update
 
-Checked on 2026-10-16 with Claude Code 2.1.301.
-
 ## How a GitHub install gets new code
 
 Claude Code updates an installed plugin only when `version` in `.claude-plugin/plugin.json` changes. New commits under the same version are not delivered.
 
-Tested in an isolated `CLAUDE_CONFIG_DIR`, with the marketplace added as `victorGPT/nawaban#<branch>` (the `#ref` form pins a branch) and a commit pushed to that branch between steps:
-
-| Step | Result |
-|---|---|
-| Install at `8a32a62`, version `0.1.0` | Cache `cache/nawaban/nawaban/0.1.0`, `gitCommitSha` `8a32a62` |
-| Push `e868a25` (adds `hooks/UPDATE_PROBE.txt`, version still `0.1.0`), run `claude plugin update nawaban@nawaban` | Marketplace clone moved to `e868a25`; plugin reported "already at the latest version (0.1.0)"; cache unchanged, no probe file |
-| `claude plugin marketplace update nawaban`, then `plugin update` again | Same: "already at the latest version", cache still `8a32a62` |
-| `claude plugin uninstall` then `install`, same version | Cache rebuilt at `e868a25`, probe file present |
-| Push `4a7d104` (version `0.1.1`), run `plugin update` only | "updated from 0.1.0 to 0.1.1 … Restart to apply changes"; new cache `0.1.1` at `4a7d104` |
-
-So a release for other users is:
+A release for other users is:
 
 1. In the PR that should reach them, raise `version` to the same value in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and `.antigravity-plugin/plugin.json` (patch for fixes, minor for new behaviour).
 2. After it merges, users run `claude plugin marketplace update nawaban && claude plugin update nawaban@nawaban`, then start a new session.
@@ -36,7 +24,7 @@ claude plugin marketplace add ~/.nawaban/plugin   # re-points the existing "nawa
 
 | Action | Command |
 |---|---|
-| Publish after a merge | `git -C ~/.nawaban/plugin pull --ff-only` |
+| Publish after a merge | `nawaban merge` does it; otherwise see `CLAUDE.md` |
 | Roll back the last publish | `git -C ~/.nawaban/plugin reset --hard ORIG_HEAD` |
 | Go to a specific commit | `git -C ~/.nawaban/plugin reset --hard <sha>` |
 | See what is live | `git -C ~/.nawaban/plugin log -1 --oneline` |

@@ -1,12 +1,12 @@
 # nawaban runs on Codex and Antigravity through the same CLI and skill, a hook adapter per agent, and dispatch that names the agent
 
-Status: proposed (11-24, NAWABAN-AGENTS-01). The decision-maker chose to support Codex and Gemini, Gemini meaning Google Antigravity (NAWABAN-AGENTS, 11-24). Claude Code stays the default, and the board's data format does not change.
+Status: accepted (11-24, NAWABAN-AGENTS-01). The decision-maker chose to support Codex and Gemini, Gemini meaning Google Antigravity (NAWABAN-AGENTS, 11-24). Claude Code stays the default, and the board's data format does not change.
 
 nawaban has three parts, and each lands differently on each agent:
 
 - **记账** is the board CLI plus the `nawaban` skill. It runs on any agent that can run a shell command and read a SKILL.md.
 - **编排者** is the declaration, the pending line, and the web answers read back. It rests on hooks.
-- **派活** is `nawaban dispatch`, which starts `claude` today.
+- **派活** is `nawaban dispatch`, which starts `claude`, `codex` or `agy`.
 
 We keep one plugin tree, one CLI and one skill for all three agents. The identity rule changes so that each agent's own session variable comes first. Codex reuses `hooks/hooks.json` as written. Antigravity gets a small adapter that translates its hook JSON to the shape our scripts already read. `dispatch` takes `--agent claude|codex|agy`. On an agent without the hook a part needs, the orchestrator runs `nawaban page` at the start of every turn instead, as its rules say.
 

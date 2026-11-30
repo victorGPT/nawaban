@@ -9,7 +9,7 @@ description: "nawaban 看板就是 issue tracker。发 spec 和票、找可开�
 
 ## 规矩
 
-- 只拿三类问题问人：产品怎么表现、对外说什么、上不上生产。别的自己定。skill 明说交给人的步骤照旧交人。
+- 只拿决策者才能定的问人，范围见 [ask](../ask/SKILL.md)。别的自己定。skill 明说交给人的步骤照旧交人。
 - 每次在选项间做选择都记一条 `decision`，人答的也记。
 - 先认领再干活，停手时关票或交还。
 
@@ -17,7 +17,7 @@ description: "nawaban 看板就是 issue tracker。发 spec 和票、找可开�
 
 - **不知道该干哪张** → `nawaban status` 看要管的，`nawaban list --frontier` 看可开工的。认领不查 frontier，你自己查。`nawaban show <票> --all` 看全部事件。
 - **发 spec 或拆票** → `nawaban create <KEY> --priority P0|P1|P2 --body-file <文件>`，P1 带 `--kr`。spec 票的正文就是整份 spec，之后不改。子票带 `--parent`、`--blocked-by`、`--lane`，先建被依赖的票。正文怎么写见 [ticket](../ticket/SKILL.md)。
-- **开工** → `nawaban claim <票>`。仓库有 `docs/agents/okr.toml` 时同时登记 `--o "<O>" --kr "<KR>=toward"`，纯文档和纯基础设施写 `--o 无`。第一个 PR 链接之后才登记算事后，不判也不计。
+- **开工** → `nawaban claim <票>`。仓库有 `docs/agents/okr.toml` 时同时登记 KR 影响，写法见 [events.md](events.md#kr-影响声明)。
 - **停手、做了选择、开了 PR** → 记 `note`、`decision`、`link` 事件，格式见 [events.md](events.md)。交还前先记 `note`。
 - **要人答或要人动手** → 只有决策者能定的走 [ask](../ask/SKILL.md)。要事实或要人做事，先在对话里问，再 `nawaban event <票> wait "<一句>"`；答了用自己的话 `resolve "<结论>"`。
 - **PR 开了** → 仓库 `origin/main` 上有 `scripts/merge.sh` 的，跑 `scripts/merge.sh <PR>`，`nawaban merge` 会拒合，合完照下一条收尾。没有的，持票的 worker 在自己 worktree 跑 `nawaban merge <PR>`，它合并、关票、收掉 worker。退出 3 是检查还在跑，过会儿重跑；拒合的理由记在票上，改完重跑。改了 `.md` 以外文件的 PR 要一条点名 head commit（≥7 位）的 `<reviewer> review：无挡…` 或 `<模型>（effort）评审结论：无挡…` 评论，之后再 push 要重审。

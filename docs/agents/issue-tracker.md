@@ -1,6 +1,6 @@
 # Issue tracker: nawaban board
 
-This repo's tickets are on the Vercel Board that `nawaban serve` keeps at `127.0.0.1:4100` (`~/.nawaban/board/`), project `nawaban`. Every call is written out in full as the `nawaban` command `install.sh` puts on PATH; run in this repository, `create` and `status` take project `nawaban` without `--project`:
+This repo's tickets are on the board that `nawaban serve` keeps at `127.0.0.1:4100` (`~/.nawaban/board/`), project `nawaban`. Every call is written out in full as the `nawaban` command `install.sh` puts on PATH; run in this repository, `create` and `status` take project `nawaban` without `--project`:
 
 ```
 nawaban <verb>

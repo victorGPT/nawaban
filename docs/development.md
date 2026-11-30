@@ -8,8 +8,10 @@ The runtime and skill use the nawaban name; the bilingual [glossary](../GLOSSARY
 | --- | --- |
 | `board/` | The board CLI and service (`src/cli.ts`) |
 | `herdr/mods/nawaban-board/` | The Herdr panel |
-| `skills/nawaban/` | The one skill: the issue-tracker guide for agents |
-| `tests/test_glossary.py` | Board CLI verb coverage check |
+| `web/` | The web page |
+| `hooks/` | The plugin's hooks |
+| `skills/` | The skills |
+| `tests/` | Python tests |
 
 The plugin registers all its hooks in `hooks/hooks.json`.
 
