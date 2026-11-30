@@ -824,13 +824,40 @@ it('carries on a branch only origin has, with its open pull request', async () =
 })
 
 it('starts from origin/main once the pull request of the branch has merged', async () => {
-  const { worktree, branch } = await dispatchedOnceWithWork('TK-MERGED')
+  const { worktree, tip, branch } = await dispatchedOnceWithWork('TK-MERGED')
   await git(repo, 'worktree', 'remove', worktree)
-  await pullRequestFrom(branch, '14 MERGED')
+  await pullRequestFrom(branch, `14 MERGED ${tip}`)
   const r = await dispatchAgain('TK-MERGED')
   expect(await headOf(`${worktree}_r2`)).toBe((await git(repo, 'rev-parse', 'origin/main')).stdout.trim())
   expect(r.hc).toContain('PR #14 已合')
   expect(r.hc).not.toContain('接着用 PR')
+})
+
+it('carries on commits made after the pull request of the branch merged', async () => {
+  const { worktree, tip, branch } = await dispatchedOnceWithWork('TK-AFTER')
+  await pullRequestFrom(branch, `15 MERGED ${tip}`)
+  await git(worktree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'after the merge')
+  const r = await dispatchAgain('TK-AFTER')
+  expect(await headOf(`${worktree}_r2`)).toBe(await headOf(worktree))
+  expect(r.hc).toContain('没有开着的 PR，自己开')
+})
+
+it('takes nothing over from another ticket keyed like the one before a second worktree', async () => {
+  const { branch } = await dispatchedOnceWithWork('TW')
+  await pullRequestFrom(branch, '17 OPEN')
+  await newTask('TW_R2')
+  const r = await dispatchAgain('TW_R2')
+  expect(await headOf(join(tmp, 'repo-tw_r2'))).toBe((await git(repo, 'rev-parse', 'origin/main')).stdout.trim())
+  expect(r.hc).not.toContain('PR #17')
+})
+
+it('takes nothing over from the branch a worker kept with --to started on', async () => {
+  await dispatchedOnceWithWork('TT-OWN')
+  const id = await newTask('TT-KEPT')
+  await note(id, block('nawaban-dispatch@2', { worker: 'tt-own', terminal: 't98', accept: 'a', orchestrator: 'to1', agent: 'claude', model: 'opus' }))
+  await note(id, '派发 brief：接着做')
+  await dispatchAgain('TT-KEPT')
+  expect(await headOf(join(tmp, 'repo-tt-kept'))).toBe((await git(repo, 'rev-parse', 'origin/main')).stdout.trim())
 })
 
 it('keeps the branch it took over when the new worker fails to start', async () => {

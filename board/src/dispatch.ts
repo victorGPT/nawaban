@@ -337,21 +337,15 @@ async function firstNameFree(root: string, base: string, t: Takeover | null): Pr
   }
 }
 
-type PullRequestOfBranch = { number: string; state: string }
+type PullRequestOfBranch = { number: string; state: string; head: string }
 type Takeover = { branch: string; start: string; published: string | null; pr: PullRequestOfBranch | null; standsAt: string | null }
 type Before = { takeover: Takeover | null; lines: string[]; alive: string | null }
 
-const thisAndTheEarlierBranchesOf = (branch: string) => {
-  const n = Number(REDISPATCH_SUFFIX.exec(branch)?.[0].slice('_r'.length) ?? 1)
-  const first = branch.replace(REDISPATCH_SUFFIX, '')
-  return [...Array.from({ length: n - 1 }, (_, i) => `${first}_r${n - i}`), first]
-}
-
 async function pullRequestFrom(root: string, branches: string[]): Promise<PullRequestOfBranch | null> {
   for (const branch of branches) {
-    const said = (await ghInRepositoryElseNull(root, ['pr', 'list', '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state', '--jq', '.[0] // empty | "\\(.number) \\(.state)"']))?.trim()
-    const [number, state] = said?.split(' ') ?? []
-    if (number && state) return { number, state }
+    const said = (await ghInRepositoryElseNull(root, ['pr', 'list', '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,headRefOid', '--jq', '.[0] // empty | "\\(.number) \\(.state) \\(.headRefOid)"']))?.trim()
+    const [number, state, head = ''] = said?.split(' ') ?? []
+    if (number && state) return { number, state, head }
   }
   return null
 }
@@ -362,8 +356,8 @@ async function worktreeStandingOn(root: string, branch: string): Promise<string 
   return path && existsSync(path) ? path : null
 }
 
-async function takeoverOf(root: string, branch: string): Promise<Takeover | null> {
-  const branches = thisAndTheEarlierBranchesOf(branch)
+async function takeoverOf(root: string, branches: string[]): Promise<Takeover | null> {
+  const branch = branches[0]!
   const onOrigin = ((await stdoutOrNullOnFailure('git', ['-C', root, 'ls-remote', 'origin', ...branches.map((b) => `refs/heads/${b}`)])) ?? '').split('\n').map((l) => l.split('\t')[1])
   const published = branches.find((b) => onOrigin.includes(`refs/heads/${b}`)) ?? null
   const local = await refElseNull(root, `refs/heads/${branch}`)
@@ -438,14 +432,21 @@ const BOOKKEEPING_NOTE = /^\s*(?:(?:coord|impact|lane|triage|retire):|派发|验
 
 const oldWorkerAlive = (terminal: string) => `旧 worker hc ${terminal} 还活着，它的工作树没动：让它停手，别再推同一个分支`
 
+function branchesItsWorkersStartedOn(replies: MessageView[], ownBranch: string): string[] {
+  const dispatches = replies.flatMap((r, at) => r.blocks.filter((b) => b.schema === 'nawaban-dispatch' && (b.data as Dispatched).orchestrator).map((b) => ({ at, worker: (b.data as Dispatched).worker })))
+  const startedOn = dispatches.map(({ at, worker }, i) => (replies.slice(at, dispatches[i + 1]?.at).some((r) => r.text.startsWith(BRIEF_NOTE)) ? ownBranch : `wt/${worker}`))
+  return [...new Set([...startedOn.reverse(), ownBranch])]
+}
+
 async function beforeThisDispatch(task: MessageView, root: string): Promise<Before> {
   const replies = (await everyReplyOf(task.id)).filter((r) => !r.deleted)
   const last = lastDispatchReplyOf(replies)
   const since = last ? replies.slice(replies.indexOf(last.reply) + 1) : []
   const ownBranch = `wt/${key(task).toLowerCase()}`
-  const branch = last && !since.some((r) => r.text.startsWith(BRIEF_NOTE)) ? `wt/${last.dispatched.worker}` : ownBranch
-  const left = await takeoverOf(root, branch)
-  const merged = left?.pr?.state === 'MERGED' ? left.pr : null
+  const branches = branchesItsWorkersStartedOn(replies, ownBranch)
+  const branch = branches[0]!
+  const left = await takeoverOf(root, branches)
+  const merged = left?.pr?.state === 'MERGED' && (await stdoutOrNullOnFailure('git', ['-C', root, 'merge-base', '--is-ancestor', left.start, left.pr.head])) !== null ? left.pr : null
   const takeover = merged ? null : left
   const terminal = last?.dispatched.terminal
   const alive = terminal && (await terminalOf(terminal))?.state === 'live' ? terminal : null
