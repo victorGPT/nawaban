@@ -337,14 +337,14 @@ export function claimRegistering(argv: string[], claim: Run, run: Run, team: Tea
     const parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { o: { type: 'string' }, kr: { type: 'string', multiple: true }, change: { type: 'string' }, release: { type: 'boolean' }, json: { type: 'boolean' }, ready: { type: 'boolean' }, wait: { type: 'string' }, project: { type: 'string' } },
+      options: { o: { type: 'string' }, kr: { type: 'string', multiple: true }, change: { type: 'string' }, release: { type: 'boolean' }, json: { type: 'boolean' }, ready: { type: 'boolean' }, project: { type: 'string' } },
     })
-    const { o, kr, change, release, json, ready, wait, project } = parsed.values
+    const { o, kr, change, release, json, ready, project } = parsed.values
     if (ready) {
-      if (parsed.positionals.length || o !== undefined || kr || change || release) refuse('--ready 领指派给你的下一张：不带 <票>，也不跟 --o、--kr、--change、--release 一起用', 2)
-      return answer(argv, () => claimReady(wait, project))
+      if (parsed.positionals.length || o !== undefined || kr || change || release) refuse('--ready 领指派给你的票：不带 <票>，也不跟 --o、--kr、--change、--release 一起用', 2)
+      return answer(argv, () => claimReady(project))
     }
-    if (wait !== undefined || project !== undefined) refuse('--wait 和 --project 只跟 --ready 一起用', 2)
+    if (project !== undefined) refuse('--project 只跟 --ready 一起用', 2)
     const plain = [...parsed.positionals, ...(release ? ['--release'] : []), ...(json ? ['--json'] : [])]
     if (o === undefined) return kr || change ? refuse('--kr 和 --change 登记 KR 影响，要跟 --o "<O 名>" 一起用', 2) : claim(plain)
     if (release) refuse('--o 在认领时登记 KR 影响，不跟 --release 一起用', 2)

@@ -56,7 +56,7 @@
 
 | 原生 | 我们的 | 判定 | 给 CLI-SIMPLE 的建议 |
 | --- | --- | --- | --- |
-| `tasks claim --ready --wait`（`docs/01-board/11-tasks.md:64`） | 派单由编排者推给指定终端，替 worker 认领：`board/src/dispatch.ts:269` 调原生 `tasks claim --as` | **加一层** | 保留 `dispatch`。它选终端、开 worker 进程，这是原生没有的；认领本身已经是原生 |
+| `tasks claim --ready --wait`（`docs/01-board/11-tasks.md:64`） | 派单给新开的 worker，它自己认领；`dispatch --to` 才指派给在跑的终端 | **加一层** | 保留 `dispatch`。它开 worker 进程，这是原生没有的；认领本身已经是原生 |
 | 租约、`tasks renew`（`11-tasks.md:67`） | `LEASE='1h'`（`board/src/tasks.ts:11`），钩子 `renew` 逐个调原生 renew（`tasks.ts:283`） | **加一层** | 保留。原生 `tasks run` 自动续租，但前提是活儿是一条命令（`11-tasks.md:172`）；agent 会话不是一条命令 |
 | `tasks release` | `claim --release` 调原生，另外一次清掉 `terminal`、`progress`、`progress.at` 三个 label（`tasks.ts:207`） | **原生**，薄包装 | 保持现状 |
 | `tasks fail` / `reopen` | 不用。`close` 只有 done 和 cancelled | **原生** | 误关的票没法 reopen，只有 failed 能（`11-tasks.md` States 表）。可以考虑「可能重做」的票用 fail 关；不加新动词 |

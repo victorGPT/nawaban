@@ -28,7 +28,7 @@ disable-model-invocation: true
 | --- | --- |
 | 决策者提出或改了 O，或你起草 O | **o-check** |
 | 来了一件活，或红 KR 要人干 | **ticket** |
-| 票可以派了，或 worker 窗口关了 | **dispatch-route** |
+| 要派活、返工，或 worker 窗口关了 | **dispatch-route** |
 | 只有决策者能定 | **ask** |
 | worker 报完成，或票上出现 `merge:` 行 | **land** |
 | 决策者要进展、OKR 或同步 | **report** |

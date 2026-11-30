@@ -41,7 +41,7 @@ else if (verb === 'kill') {
   if (process.env.HC_KILL_DIRTIES === address) fs.writeFileSync(path.join(t.cwd, 'late.txt'), 'x')
 }
 `
-const GH_STAND_IN_ANSWERING_THE_MERGED_HEAD = '#!/bin/sh\n[ "$1 $2" = "pr list" ] && printf %s "$GH_MERGED_HEAD"\nexit 0\n'
+const GH_STAND_IN_ANSWERING_THE_MERGED_HEAD = '#!/bin/sh\n[ "$1 $2" = "pr list" ] && case "$4" in ${GH_MERGED_BRANCH:-*}) printf %s "$GH_MERGED_HEAD" ;; esac\nexit 0\n'
 
 const git = (cwd: string, ...args: string[]) => exec('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args])
 
@@ -78,7 +78,7 @@ async function worktreeOf(name: string) {
 
 async function worker(address: string, name: string, over: object = {}) {
   const cwd = await worktreeOf(name)
-  await file(address, { name, cwd, argv: ['env', 'A=b', 'claude', '--model', 'opus', `/pstack:poteto-mode 任务：${name.toUpperCase()}（nawaban show`], status: { state: 'done' }, labels: { 'revive.agent': 'claude', 'revive.session': `${address}aaaaaaa-0000` }, ...over })
+  await file(address, { name, cwd, argv: ['env', 'A=b', 'claude', '--model', 'opus', `/pstack:poteto-mode Read /p/worker.md before anything else.\n任务：${name.toUpperCase()}（nawaban show`], status: { state: 'done' }, labels: { 'revive.agent': 'claude', 'revive.session': `${address}aaaaaaa-0000` }, ...over })
   return cwd
 }
 const profileOf = (address: string) => `cc-${`${address}aaaaaaa`.slice(0, 8)}`
@@ -147,6 +147,14 @@ it('retires a squash-merged worker whose remote branch is gone, by the head its 
   const head = (await git(cwd, 'rev-parse', 'HEAD')).stdout.trim()
   expect(reasonFor((await retire()).stdout, 't16')).toContain('没推')
   expect(willRetire((await retire([], { GH_MERGED_HEAD: head })).stdout, 't16')).toBe(true)
+})
+
+it('retires a squash-merged worker started afresh on its ticket, by the pull request of the branch it pushed to', async () => {
+  const cwd = await worker('t1r2', 'squashed_r2')
+  await git(cwd, 'commit', '-q', '--allow-empty', '-m', 'work')
+  const head = (await git(cwd, 'rev-parse', 'HEAD')).stdout.trim()
+  expect(reasonFor((await retire()).stdout, 't1r2')).toContain('没推')
+  expect(willRetire((await retire([], { GH_MERGED_HEAD: head, GH_MERGED_BRANCH: 'wt/squashed' })).stdout, 't1r2')).toBe(true)
 })
 
 it('reads an empty Codex box under its placeholder, footer and all', async () => {

@@ -5,14 +5,14 @@ import { basename, dirname, join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { board, type MessageView } from '@vercel/board'
 import { accountElseNull } from './github-account.ts'
-import { lastDispatchReplyOf, mainCheckoutRealPathOf, msOf, removedWorktreeOf, stdoutOrNullOnFailure, terminalOf, workerProfileOf, type Terminal } from './dispatch.ts'
+import { lastDispatchReplyOf, mainCheckoutRealPathOf, msOf, REDISPATCH_SUFFIX, removedWorktreeOf, stdoutOrNullOnFailure, terminalOf, workerProfileOf, type Terminal } from './dispatch.ts'
 import { all, everyReplyOf, key, live, profile, resolve, state } from './tasks.ts'
 import { answer, EXIT, Refused, type Said } from './said.ts'
 import { EVENTS_THAT_END_A_CLAIM } from './views.ts'
 
 const exec = promisify(execFile)
 const AGENT_PROGRAMS = ['claude', 'codex', 'agy']
-const BRIEF_DISPATCH_STARTS_A_WORKER_WITH = /^(?:\/pstack:poteto-mode )?任务：([^\s（]+)/
+const BRIEF_DISPATCH_STARTS_A_WORKER_WITH = /^(?:\/pstack:poteto-mode )?(?:Read .+ before anything else\.\n)?任务：([^\s（]+)/
 const SITTING_AT_THE_PROMPT = ['done', 'idle']
 const PROMPT_LINE = /^[\s│]*[❯›](?:\s(.*))?$/
 const RULE_LINE = /^\s*[─━╌]{3,}/
@@ -91,8 +91,10 @@ async function notPushedElseNull(worktree: string, root: string): Promise<string
   if (!ahead.trim()) return null
   const branch = (await git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD'))?.trim()
   const head = (await git(worktree, 'rev-parse', 'HEAD'))?.trim()
-  const merged = branch && branch !== 'HEAD' ? await headOfTheMergedPullRequestFrom(root, branch) : null
-  if (merged && (merged === head || (await failureElseNull('git', ['-C', worktree, 'merge-base', '--is-ancestor', 'HEAD', merged])) === null)) return null
+  for (const pushedTo of branch && branch !== 'HEAD' ? new Set([branch, branch.replace(REDISPATCH_SUFFIX, '')]) : []) {
+    const merged = await headOfTheMergedPullRequestFrom(root, pushedTo)
+    if (merged && (merged === head || (await failureElseNull('git', ['-C', worktree, 'merge-base', '--is-ancestor', 'HEAD', merged])) === null)) return null
+  }
   return `有没推的提交：${ahead.trim().split('\n').join(' ')}`
 }
 
