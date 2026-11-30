@@ -735,6 +735,15 @@ it.each(['1.0.0', '2.3.4'])('opens a claude kickoff with the worker.md of the ps
   expect(r.stdout).not.toContain('worker.md')
 })
 
+it('leaves to the decider in the kickoff everything the ask skill lists', async () => {
+  const asked = (await readFile(join(import.meta.dirname, '../../skills/ask/SKILL.md'), 'utf8')).match(/^只有决策者能定时用：(.+?)。/m)![1]!
+  expect(asked.split('、')).toHaveLength(9)
+  await newTask('RD-ASK')
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['RD-ASK'], { HC_ORCH: 'to1' })
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(kickoffOf(r.hc)).toContain(`；${asked}要决策者定，`)
+})
+
 it.each([
   { why: 'pstack is not installed', key: 'RD-NONE', installed: undefined },
   { why: 'the installed pstack has no worker.md', key: 'RD-GONE', installed: JSON.stringify({ plugins: { 'pstack@m': [{ scope: 'user', installPath: '/nowhere' }] } }) },
