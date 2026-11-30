@@ -8,20 +8,24 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { block, board, type MessageView } from '@vercel/board'
 import { parse as parseYaml } from 'yaml'
-import { checksOf, envReachingThisBoardWithoutToken, finishAfterOwnScript, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, ownMergeScriptOf, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf } from './dispatch.ts'
+import { checksOf, envReachingThisBoardWithoutToken, everyTerminalDispatchedOn, finishAfterOwnScript, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, ownMergeScriptOf, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf } from './dispatch.ts'
 import { githubTokenOf } from './github-account.ts'
 import { mergeGate, projectOf, tasksThePullRequestNames } from './impact.ts'
 import { checkName, checkPassed, checkPending, checkSucceeded, type Check } from './pulls.ts'
 import { DIR } from './server.ts'
-import { all, closeDone, forgetTheClaimOf, live, profile, reclaimedIfItLapsedInMyHands, resolve, resultsOf, whyNotCloseable } from './tasks.ts'
+import { all, closeDone, everyActorWhoClaimed, everyReplyOf, forgetTheClaimOf, live, profile, reclaimedIfItLapsedInMyHands, resolve, resultsOf, runVerdictOf, whyNotCloseable } from './tasks.ts'
 import { answer, EXIT, Refused, upstreamAnswer, type Said } from './said.ts'
 
 const exec = promisify(execFile)
 const RETIRE_RETRIES_WHILE_THE_WORKER_OR_THE_MACHINE_IS_BUSY_FOR = '30m'
 const USAGE = `用法：nawaban merge <PR 号> [--kr "<KR 名>=<后值> 实测|预计"]...`
-const PR_FIELDS = 'number,state,url,title,body,headRefName,headRefOid,files,statusCheckRollup,comments,mergeCommit'
+const PR_FIELDS = 'number,state,url,title,body,createdAt,headRefName,headRefOid,files,statusCheckRollup,comments,mergeCommit'
 const NO_BLOCKER_REVIEW_LINE = /(?:review|评审结论)[:：]\s*无挡/i
 const SHA_PREFIX_A_REVIEW_NAMES = /\b[0-9a-f]{7,40}\b/gi
+const PROJECT_WHOSE_PULL_REQUESTS_NEED_A_RUN = 'nawaban'
+const PULL_REQUESTS_OPENED_BEFORE_NEED_NO_RUN = '2026-12-01T00:00:00Z'
+const PATH_NO_USER_SEES = /\.md$|\.test\.[jt]sx?$|^\.github\/|^board\/test\/|^tests\//
+const AGENT_SESSION_PROFILE = /^(?:cc|cx|agy)-/
 const WORKTREE_BRANCH = /^wt\/(.+)$/
 const PULL_REQUEST_EVENTS = ['pull_request', 'pull_request_target']
 const PULL_REQUEST_TYPES_A_PUSH_FIRES = ['opened', 'synchronize', 'reopened']
@@ -42,6 +46,7 @@ type PullRequest = {
   url: string
   title: string
   body: string
+  createdAt: string
   headRefName: string
   headRefOid: string
   files: { path: string }[]
@@ -86,6 +91,47 @@ const onlyDocs = (pr: PullRequest) => pr.files.length > 0 && pr.files.every((f) 
 const reviewLineNamesHead = (line: string, head: string) =>
   NO_BLOCKER_REVIEW_LINE.test(line) && (line.match(SHA_PREFIX_A_REVIEW_NAMES) ?? []).some((sha) => head.startsWith(sha.toLowerCase()))
 const reviewedAtHead = (pr: PullRequest) => pr.comments.some((c) => c.body.split('\n').some((line) => reviewLineNamesHead(line, pr.headRefOid)))
+
+const needsNoRunWhateverItChanges = (pr: PullRequest, task: MessageView) =>
+  task.channel !== PROJECT_WHOSE_PULL_REQUESTS_NEED_A_RUN || Date.parse(pr.createdAt) < Date.parse(PULL_REQUESTS_OPENED_BEFORE_NEED_NO_RUN)
+
+async function whatUsersSeeChangedElseNull(pr: PullRequest): Promise<string | null> {
+  const listedWithBothEndsOfARename = await stdoutOrNullOnFailure('git', ['diff', '-z', '--name-only', '--no-renames', `origin/main...${pr.headRefOid}`])
+  const paths = listedWithBothEndsOfARename?.split('\0').filter(Boolean) ?? []
+  if (!paths.length) return '核不出改了哪些文件，按用户能看到算'
+  const seen = paths.find((path) => !PATH_NO_USER_SEES.test(path))
+  return seen ? `改了用户能看到的 ${seen}` : null
+}
+
+async function profilesThatWroteIt(task: MessageView, replies: MessageView[]): Promise<Set<string | null>> {
+  const dispatched = await Promise.all(everyTerminalDispatchedOn(replies).map(terminalOf))
+  const claimed = await everyActorWhoClaimed(task)
+  return new Set([profile(), ...claimed.map((actor) => actor.slice(actor.lastIndexOf('+') + 1)), ...dispatched.map((t) => t && workerProfileOf(t))])
+}
+
+async function notRunByAnAgentThatDidNotWriteIt(pr: PullRequest, task: MessageView): Promise<Outcome | null> {
+  if (needsNoRunWhateverItChanges(pr, task)) return null
+  const seen = await whatUsersSeeChangedElseNull(pr)
+  if (!seen) return null
+  const replies = (await everyReplyOf(task.id)).filter((r) => !r.deleted)
+  const wrote = await profilesThatWroteIt(task, replies)
+  const latestOfEachVerifier = new Map<string, string>()
+  for (const { text, by } of replies) {
+    const run = runVerdictOf(text)
+    const verifier = by.profile
+    if (run && verifier && AGENT_SESSION_PROFILE.test(verifier) && !wrote.has(verifier) && pr.headRefOid.startsWith(run.sha)) latestOfEachVerifier.set(verifier, run.verdict)
+  }
+  const head = pr.headRefOid.slice(0, 7)
+  const key = task.labels.key ?? task.id
+  const failedBy = [...latestOfEachVerifier].find(([, verdict]) => verdict === 'FAIL')?.[0]
+  if (failedBy) return { kind: 'refused', why: `head ${head} 真跑 FAIL（${failedBy}）：修好再推，或由它重跑出 PASS` }
+  if (latestOfEachVerifier.size) return null
+  return {
+    kind: 'refused',
+    why: `${seen}，没有对 head ${head} 的真跑结论`,
+    next: `叫没写过这张票的另一个会话真跑，由它自己记：nawaban event ${key} note $'真跑：PASS ${head}\\n改前：<证据>\\n改后：<证据>'（或 PASS+NOTES、FAIL），再跑 nawaban merge ${pr.number}`,
+  }
+}
 
 type TriggerFilter = { types?: string | string[]; branches?: string | string[]; 'branches-ignore'?: string | string[]; tags?: unknown; 'tags-ignore'?: unknown } | null
 const listOf = (v: string | string[]) => (Array.isArray(v) ? v : [v]).map(String)
@@ -184,6 +230,8 @@ async function gateBeforeTheIrreversibleMerge(pr: PullRequest, task: MessageView
   if (!onlyDocs(pr) && !reviewedAtHead(pr)) {
     return { kind: 'refused', why: `没有对 head ${pr.headRefOid.slice(0, 7)} 的 review 无挡结论：PR 评论里贴一条「Codex review：无挡合并」或「<模型>（effort）评审结论：无挡合并问题」并写上这个 sha` }
   }
+  const notRun = await notRunByAnAgentThatDidNotWriteIt(pr, task)
+  if (notRun) return notRun
   if (kr.length) await board().as(profile()).reply(task.id, resultsOf(kr))
   const why = await mergeGate(`gh pr merge ${pr.number}`, process.cwd(), board(), DIR)
   if (why) return { kind: 'refused', why }

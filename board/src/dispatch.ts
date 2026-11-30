@@ -141,8 +141,12 @@ export const checksOf = (replies: MessageView[]): string[] => {
   return latest ? JSON.parse(latest.slice(CHECKS_NOTE.length)) : []
 }
 
-export const lastDispatchReplyOf = (replies: MessageView[]) =>
-  replies.flatMap((reply) => reply.blocks.filter((b) => b.schema === 'nawaban-dispatch').map((b) => ({ reply, dispatched: b.data as Dispatched }))).at(-1) ?? null
+const dispatchRepliesOf = (replies: MessageView[]) =>
+  replies.flatMap((reply) => reply.blocks.filter((b) => b.schema === 'nawaban-dispatch').map((b) => ({ reply, dispatched: b.data as Dispatched })))
+
+export const everyTerminalDispatchedOn = (replies: MessageView[]) => [...new Set(dispatchRepliesOf(replies).map((d) => d.dispatched.terminal))]
+
+export const lastDispatchReplyOf = (replies: MessageView[]) => dispatchRepliesOf(replies).at(-1) ?? null
 
 export const lastDispatchOf = (replies: MessageView[]) => lastDispatchReplyOf(replies)?.dispatched
 

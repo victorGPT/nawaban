@@ -939,3 +939,121 @@ it('refuses to let the checks close a ticket whose registered KRs have no result
   expect([reported.code, reported.stderr]).toEqual([0, ''])
   expect(await stateOf(id)).toBe('completed')
 })
+
+const OPENED_AFTER_THE_GATE = '2027-01-01T00:00:00Z'
+const OPENED_BEFORE_THE_GATE = '2026-11-01T00:00:00Z'
+const VERIFIER_SESSION = 'feed1111-0000'
+
+async function greenPrChanging(key: string, terminal: string, paths: string[], channel = 'nawaban', createdAt = OPENED_AFTER_THE_GATE) {
+  const { id, worktree } = await workerOnItsOwnTicket(key, terminal, greenCodePr(key), 'dispatched', channel)
+  const pushed = async () => {
+    for (const path of paths) {
+      await mkdir(join(worktree, path, '..'), { recursive: true })
+      await writeFile(join(worktree, path), `${Math.random()}`)
+    }
+    await git(worktree, 'add', '-A')
+    await git(worktree, 'commit', '-q', '-m', 'change')
+    const head = (await git(worktree, 'rev-parse', 'HEAD')).stdout.trim()
+    await writeFile(join(tmp, `pr-${key}.json`), JSON.stringify({ ...greenCodePr(key), createdAt, headRefOid: head, comments: [{ body: `Codex review：无挡合并（${head.slice(0, 7)}）` }] }))
+    return head
+  }
+  return { id, worktree, pushed, head: await pushed() }
+}
+
+const verdict = (line: string, head: string) => `真跑：${line} ${head.slice(0, 7)}\n改前：点了没反应\n改后：点了打开`
+const says = (session: string, worktree: string, key: string, text: string) => boardCliAsSession(session, worktree, 'event', key, 'note', text)
+
+it('refuses a change users can see until an agent that did not write it has run it at this head, naming the path and the fix', async () => {
+  const { id, worktree } = await greenPrChanging('V-NONE', 't91', ['web/src/app.tsx', 'README.md'])
+  const r = await mergeAsTheWorker('V-NONE', 't91', worktree)
+  expect(r.code).toBe(1)
+  expect(r.gh).not.toMatch(/^pr merge/m)
+  expect(await lastNote(id)).toContain('merge: 拒合 — 改了用户能看到的 web/src/app.tsx')
+  expect(await stateOf(id)).not.toBe('completed')
+})
+
+it.each(['PASS', 'PASS+NOTES'])('merges a change users can see once another session ran it at this head: %s', async (line) => {
+  const key = `V-${line.replace('+', '-')}`
+  const { id, worktree, head } = await greenPrChanging(key, 't92', ['web/src/app.tsx'])
+  await says(VERIFIER_SESSION, worktree, key, verdict(line, head))
+  const r = await mergeAsTheWorker(key, 't92', worktree)
+  expect(r.stderr).toBe('')
+  expect(r.code).toBe(0)
+  expect(await stateOf(id)).toBe('completed')
+})
+
+it('takes no verdict from the worker holding the ticket, nor from a session that held it before', async () => {
+  const { worktree, head } = await greenPrChanging('V-SELF', 't93', ['web/src/app.tsx'])
+  await says('aaaa1111-0000', worktree, 'V-SELF', verdict('PASS', head))
+  await boardCliAsSession('aaaa1111-0000', worktree, 'claim', 'V-SELF', '--release')
+  await boardCliAsSession('beef1111-0000', worktree, 'claim', 'V-SELF')
+  await boardCliAsSession('beef1111-0000', worktree, 'claim', 'V-SELF', '--release')
+  await boardCliAsSession('aaaa1111-0000', worktree, 'claim', 'V-SELF')
+  await says('beef1111-0000', worktree, 'V-SELF', verdict('PASS', head))
+  const r = await mergeAsTheWorker('V-SELF', 't93', worktree)
+  expect(r.code).toBe(1)
+  expect(r.gh).not.toMatch(/^pr merge/m)
+})
+
+it('takes no verdict from a worker a dispatch on the ticket recorded, even one that never claimed it', async () => {
+  const { id, worktree, head } = await greenPrChanging('V-DISP', 't94', ['web/src/app.tsx'])
+  await writeFile(join(tmp, 'workers', 't95.json'), JSON.stringify({ state: 'exited', labels: { 'revive.agent': 'claude', 'revive.session': 'cafe1111-0000' } }))
+  await dispatchedTo(id, 't95')
+  await dispatchedTo(id, 't94')
+  await says('cafe1111-0000', worktree, 'V-DISP', verdict('PASS', head))
+  expect((await mergeAsTheWorker('V-DISP', 't94', worktree)).code).toBe(1)
+})
+
+it('takes no verdict from outside an agent session, nor a PASS without before and after', async () => {
+  const { id, worktree, head } = await greenPrChanging('V-THIN', 't96', ['web/src/app.tsx'])
+  await team.as('victor').reply(id, verdict('PASS', head))
+  await says(VERIFIER_SESSION, worktree, 'V-THIN', `真跑：PASS ${head}\n改后：点了打开`)
+  await expect(boardCliAsSession('aaaa1111-0000', worktree, 'event', 'V-THIN', 'note', verdict('PASS', head), '--as', 'cc-feed1111')).rejects.toThrow('不收 --as')
+  expect((await mergeAsTheWorker('V-THIN', 't96', worktree)).code).toBe(1)
+})
+
+it('drops the verdict when the head moves, and takes a new one', async () => {
+  const { worktree, head, pushed } = await greenPrChanging('V-MOVED', 't97', ['web/src/app.tsx'])
+  await says(VERIFIER_SESSION, worktree, 'V-MOVED', verdict('PASS', head))
+  const next = await pushed()
+  expect((await mergeAsTheWorker('V-MOVED', 't97', worktree)).code).toBe(1)
+  await says(VERIFIER_SESSION, worktree, 'V-MOVED', verdict('PASS', next))
+  expect((await mergeAsTheWorker('V-MOVED', 't97', worktree)).code).toBe(0)
+})
+
+it('refuses on a FAIL at this head another verifier passed, until the one that failed it passes it', async () => {
+  const { id, worktree, head } = await greenPrChanging('V-FAIL', 't98', ['web/src/app.tsx'])
+  await says(VERIFIER_SESSION, worktree, 'V-FAIL', `真跑：FAIL ${head}`)
+  await says('dada1111-0000', worktree, 'V-FAIL', verdict('PASS', head))
+  expect((await mergeAsTheWorker('V-FAIL', 't98', worktree)).code).toBe(1)
+  expect(await lastNote(id)).toContain('真跑 FAIL')
+  await says(VERIFIER_SESSION, worktree, 'V-FAIL', verdict('PASS', head))
+  expect((await mergeAsTheWorker('V-FAIL', 't98', worktree)).code).toBe(0)
+})
+
+it('needs a run for a path moved out of what users see, and for one it can not place', async () => {
+  const moved = await greenPrChanging('V-RENAME', 't99a', ['web/src/app.tsx'])
+  await git(moved.worktree, 'push', '-q', 'origin', 'HEAD:main')
+  await git(moved.worktree, 'fetch', '-q', 'origin', 'main')
+  await git(moved.worktree, 'rm', '-q', 'web/src/app.tsx')
+  await mkdir(join(moved.worktree, 'tests'), { recursive: true })
+  await writeFile(join(moved.worktree, 'tests/app.tsx'), 'x')
+  await git(moved.worktree, 'add', '-A')
+  await git(moved.worktree, 'commit', '-q', '-m', 'move')
+  const head = (await git(moved.worktree, 'rev-parse', 'HEAD')).stdout.trim()
+  await writeFile(join(tmp, 'pr-V-RENAME.json'), JSON.stringify({ ...greenCodePr('V-RENAME'), createdAt: OPENED_AFTER_THE_GATE, headRefOid: head, comments: [{ body: `Codex review：无挡合并（${head.slice(0, 7)}）` }] }))
+  expect((await mergeAsTheWorker('V-RENAME', 't99a', moved.worktree)).code).toBe(1)
+  const odd = await greenPrChanging('V-ODD', 't99b', ['something.new'])
+  expect((await mergeAsTheWorker('V-ODD', 't99b', odd.worktree)).code).toBe(1)
+})
+
+it.each([
+  ['V-DOCS', 'docs and tests and CI only', ['docs/a.md', 'skills/x/SKILL.md', 'board/test/a.test.ts', 'tests/test_a.py', 'herdr/mods/a/b.test.js', '.github/workflows-notes/a.txt'], 'nawaban', OPENED_AFTER_THE_GATE],
+  ['V-INFLIGHT', 'a PR opened before the gate', ['web/src/app.tsx'], 'nawaban', OPENED_BEFORE_THE_GATE],
+  ['V-OTHER', 'a ticket of another project', ['web/src/app.tsx'], 'huafa', OPENED_AFTER_THE_GATE],
+])('%s: merges with no run %s', async (key, _what, paths, channel, createdAt) => {
+  const { worktree } = await greenPrChanging(key, `t${key.toLowerCase()}`, paths, channel, createdAt)
+  const r = await mergeAsTheWorker(key, `t${key.toLowerCase()}`, worktree)
+  expect(r.stderr).toBe('')
+  expect(r.code).toBe(0)
+})
