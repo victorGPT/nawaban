@@ -139,6 +139,7 @@ const CHANGES_DIRECTORY = /(?<![\w./-])(?:cd|pushd)(?:[ \t]+([^\s;&|)]+))?/g
 const PROVEN_ASSIGNMENT = (account: string) => new RegExp(`(?<![\\w])GH_TOKEN="?\\$\\(gh auth token --user ${account}\\)"?(?=\\s)`)
 const PROVEN_EXPORT = (account: string) => new RegExp(`^([\\s\\S]*?&&)?[ \\t]*export GH_TOKEN="?\\$\\(gh auth token --user ${account}\\)"?[ \\t]*(?=&&|;|\\n)`)
 const ANYTHING_BUT_AN_AND_CHAIN = /[;\n|(){}]|(?<!&)&(?!&)/
+const BACKGROUNDS_WHAT_CAME_BEFORE = /(?<![&>])&(?![&>])/
 const RUNS_WITH_ANOTHER_ENVIRONMENT = /\b(?:env|sudo|su|ssh|docker)\b/
 const TOKEN_ASSIGNMENT = /\b(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)=/g
 
@@ -149,7 +150,7 @@ function exportedBeforeInEveryPath(blanked: string, leadStart: number, lead: str
   const [whole, ranFirst = ''] = found
   const after = before.slice(whole.length)
   const exportMaySkip = ranFirst !== '' && ANYTHING_BUT_AN_AND_CHAIN.test(ranFirst + after)
-  return !exportMaySkip && !RUNS_WITH_ANOTHER_ENVIRONMENT.test(after) && !TOKEN_SET_OUTSIDE_A_PROVEN_PREFIX.test(ranFirst + after)
+  return !exportMaySkip && !BACKGROUNDS_WHAT_CAME_BEFORE.test(after) && !RUNS_WITH_ANOTHER_ENVIRONMENT.test(after) && !TOKEN_SET_OUTSIDE_A_PROVEN_PREFIX.test(ranFirst + after)
 }
 
 function directoryTheCommandIsInAt(cmd: string, blanked: string, at: number, cwd: string): string | null {
