@@ -25,6 +25,7 @@ const PARSE_ARGS_MISTAKES = ['ERR_PARSE_ARGS_UNKNOWN_OPTION', 'ERR_PARSE_ARGS_IN
 const CLOSED_STATES = ['completed', 'canceled', 'failed']
 const ENV_NAMING_THIS_BOARD_AND_CODEX_CONFIG_NOT_THE_BOARD_TOKEN = ['NAWABAN_BOARD_DIR', 'NAWABAN_BOARD_PORT', 'BOARD_URL', 'CODEX_HOME']
 const CLAUDE_MODEL_WHEN_NONE_IS_NAMED = 'opus'
+const ENV_LEAVING_THE_INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES = { claude: ['CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false'], codex: [], agy: [] }
 const WORKER_TITLE_TASK_CHARS = 24
 const CONVENTIONAL_PREFIX = /^\s*[a-z]+(?:\(([^)]*)\))?!?:\s*/i
 const WORKER_ARGV = {
@@ -610,7 +611,7 @@ export async function claimReady(project: string | undefined): Promise<Said> {
 export const envReachingThisBoardWithoutToken = () => ENV_NAMING_THIS_BOARD_AND_CODEX_CONFIG_NOT_THE_BOARD_TOKEN.flatMap((k) => (process.env[k] ? [`${k}=${process.env[k]}`] : []))
 
 async function startWorkerElseRemoveWorktree(c: Checked, a: Args, wt: Worktree, brief: string): Promise<string> {
-  const env = envReachingThisBoardWithoutToken()
+  const env = [...envReachingThisBoardWithoutToken(), ...ENV_LEAVING_THE_INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES[a.agent]]
   try {
     const run = await exec('hc', ['run', '--bg', '--outlive-parent', '--json', '--name', terminalNameOf(c.name), '--cwd', wt.path, ...(env.length ? ['env', ...env] : []), ...WORKER_ARGV[a.agent](a.model, brief, c.task ? workerTitle(c.task.text.split('\n')[0]!, a.ref!, c.lane) : c.name)])
     const address = JSON.parse(run.stdout).address
