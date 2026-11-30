@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { block, board } from '@vercel/board'
 import { local } from '@vercel/board/backend-local'
-import { dutyOfTheTitleItStartedWith, pathsIn, workerTitle } from '../src/dispatch.ts'
+import { dutyOfTheTitleItStartedWith, pathsIn, workerTitle, saysWhatCountsAsDone } from '../src/dispatch.ts'
 import { registerSchemas } from '../src/schemas.ts'
 import { listen, verifier } from '../src/server.ts'
 import { stable } from './stable.ts'
@@ -36,6 +36,7 @@ esac
 const GH_STAND_IN_ANSWERING_MERGED_PULL_REQUEST_FILES_FROM_GH_MERGED = `#!/bin/sh
 printf 'gh %s token=%s\\n' "$*" "$GH_TOKEN" >> "$HC_LOG"
 [ "$1 $2" = 'auth token' ] && { echo "tok-$4"; exit 0; }
+[ "$1 $2" = 'issue view' ] && exec cat "$GH_MERGED/issue-\${3##*/}"
 branch=$(printf '%s' "$*" | sed -n 's/.*--head \\([^ ]*\\).*/\\1/p')
 files="$GH_MERGED/$(printf '%s' "$branch" | tr / _)"
 [ -n "$branch" ] && [ -f "$files" ] && cat "$files"
@@ -102,12 +103,14 @@ async function nawabanInTheRepositoryAsWindowAaaa1111(verb: string, argv: string
   return { ...r, hc: existsSync(log) ? await readFile(log, 'utf8') : '' }
 }
 
-const newTask = async (key: string) => (await team.as(null).tasks.create('nawaban', { id: key, text: key, labels: { key } })).task.id
+const CRITERIA = '## 验收\n- 过'
+const ACCEPTED_BY_THE_BODY = '照票正文的完成标准逐条贴证据；做不到的写天花板和原因'
+const newTask = async (key: string, body = CRITERIA) => (await team.as(null).tasks.create('nawaban', { id: key, text: `${key}\n\n${body}`, labels: { key } })).task.id
 const replies = async (id: string) => (await team.thread(id)).replies
 
 it('refuses to dispatch with no live orchestrator, and starts nothing', async () => {
   const id = await newTask('D-NONE')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-NONE', '--brief', 'b', '--accept', 'a'], {})
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-NONE', '--brief', 'b'], {})
   expect(r.code).toBe(1)
   expect(r.stderr).toMatchInlineSnapshot(`
     "✗ 没有活着的编排者收回报
@@ -121,14 +124,14 @@ it('refuses to dispatch with no live orchestrator, and starts nothing', async ()
 
 it('prints one object for --json', async () => {
   await newTask('D-JSON')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-JSON', '--brief', 'b', '--accept', 'a', '--json'], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-JSON', '--brief', 'b', '--json'], { HC_ORCH: 'to1' })
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect(JSON.parse(r.stdout)).toMatchObject({ ticket: 'D-JSON', terminal: 't99', worktree: join(tmp, 'repo-d-json'), orchestrator: 'to1', assigned: false })
 })
 
 it('starts the worker in its own worktree, briefed to report to the orchestrator, and records it as this window', async () => {
   const id = await newTask('D-GO')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-GO', '--brief', 'do it', '--accept', 'it is done'], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-GO', '--brief', 'do it'], { HC_ORCH: 'to1' })
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(stable(r.stdout, tmp)).toMatchInlineSnapshot(`
@@ -150,13 +153,96 @@ it('starts the worker in its own worktree, briefed to report to the orchestrator
   expect((await git(join(tmp, 'repo-d-go'), 'branch', '--show-current')).stdout.trim()).toBe('wt/d-go')
   const [reply] = await replies(id)
   expect(reply?.author).toMatchObject({ kind: 'agent', handle: 'victor/cc-aaaa1111' })
-  expect(reply?.blocks).toMatchObject([{ schema: 'nawaban-dispatch', data: { worker: 'd-go', terminal: 't99', accept: 'it is done', orchestrator: 'to1', agent: 'claude', model: 'opus' } }])
+  expect(reply?.blocks).toMatchObject([{ schema: 'nawaban-dispatch', data: { worker: 'd-go', terminal: 't99', accept: ACCEPTED_BY_THE_BODY, orchestrator: 'to1', agent: 'claude', model: 'opus' } }])
+})
+
+it('dispatches a ticket on its body alone, and the worker it briefs reads every event of the ticket', async () => {
+  const id = await newTask('D-BARE')
+  await note(id, '早先的进展')
+  await note(id, '最近的进展')
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-BARE'], { HC_ORCH: 'to1' })
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(r.hc).toContain(`\n照票正文和票上最新的决定\n验收：${ACCEPTED_BY_THE_BODY}\n`)
+  const [, ...argv] = r.hc.match(/nawaban show D-BARE[ \w-]*/)![0].trim().split(' ')
+  const shown = await nawabanInTheRepositoryAsWindowAaaa1111(argv[0]!, argv.slice(1), {})
+  expect(shown.stdout).toContain('早先的进展')
+  expect(shown.stdout).toContain('最近的进展')
+})
+
+it('refuses --accept with a ticket, whose body says what counts as done', async () => {
+  await newTask('D-ACCEPT')
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-ACCEPT', '--accept', 'a'], { HC_ORCH: 'to1' })
+  expect([r.code, r.hc]).toEqual([2, ''])
+})
+
+it('refuses --name without a brief', async () => {
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['--name', 'no-brief', '--accept', 'a'], { HC_ORCH: 'to1' })
+  expect([r.code, r.hc]).toEqual([2, ''])
+})
+
+it('refuses a ticket whose body has no criteria, saying what to add, and starts nothing', async () => {
+  const id = await newTask('D-VAGUE', '把它做好')
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-VAGUE', '--brief', '## 验收\n- brief 里写的不算'], { HC_ORCH: 'to1' })
+  expect(r.code).toBe(1)
+  expect(r.stderr).toMatchInlineSnapshot(`
+    "✗ D-VAGUE 的正文没有完成标准
+      在票正文加一节「## 验收」（或 Acceptance criteria、完成标准、完成），下面逐条写怎样算做完
+    "
+  `)
+  expect(r.hc).not.toMatch(/^run/m)
+  expect(existsSync(join(tmp, 'repo-d-vague'))).toBe(false)
+  expect(await replies(id)).toEqual([])
+})
+
+it.each([
+  { body: '## What to build\nx\n\n## Acceptance criteria\n- a', says: true },
+  { body: '# 验收\r\n\r\n- a\r\n', says: true },
+  { body: '## 完成标准\n### 接口\n- a', says: true },
+  { body: '### 完成\n```sh\n# 跑这条\npnpm test\n```', says: true },
+  { body: '## 验收\n\n## 完成标准\n- a', says: true },
+  { body: '完成标准：有测试', says: false },
+  { body: '**验收**\n- a', says: false },
+  { body: '## 验收\n\n## 依赖\n- a', says: false },
+  { body: '## 验收\n### 接口 和 界面\n\n## 背景\n说明', says: false },
+  { body: '## 验收\n### 接口\n\n#### 读口\n\n### 界面\n- a', says: true },
+  { body: '## 验收\n<!-- 填这里 -->\n', says: false },
+  { body: '```md\n## 验收\n- a\n```', says: false },
+  { body: '## 完成情况\n- a', says: false },
+  { body: '##验收\n- a', says: false },
+  { body: '', says: false },
+])('reads whether $body says what counts as done: $says', ({ body, says }) => {
+  expect(saysWhatCountsAsDone(body)).toBe(says)
+})
+
+async function issueOnGithub(key: string, number: number, body?: string) {
+  await mkdir(join(tmp, 'merged'), { recursive: true })
+  if (body !== undefined) await writeFile(join(tmp, 'merged', `issue-${number}`), body)
+  return (await team.as(null).tasks.create('nawaban', { id: key, text: `Issue #${number}: t\nhttps://github.com/o/r/issues/${number}`, labels: { key, issue: `o/r#${number}` } })).task.id
+}
+
+it('dispatches a ticket kept on GitHub by the criteria in its issue, and tells the worker where the issue is', async () => {
+  await issueOnGithub('GH-71', 71, '## 背景\nx\n\n## 验收\n- a\n')
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['GH-71'], { HC_ORCH: 'to1' })
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(r.hc.slice(r.hc.indexOf('run --bg'))).toContain('gh issue view https://github.com/o/r/issues/71')
+})
+
+it.each([
+  { key: 'GH-72', number: 72, body: '## 背景\nx\n', refused: 'GH-72 的正文没有完成标准' },
+  { key: 'GH-73', number: 73, body: undefined, refused: '读不到 GH-73 的 issue 正文' },
+])('refuses $key: $refused', async ({ key, number, body, refused }) => {
+  const id = await issueOnGithub(key, number, body)
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111([key], { HC_ORCH: 'to1' })
+  expect(r.code).toBe(1)
+  expect(r.stderr).toContain(refused)
+  expect(r.hc).not.toMatch(/^run/m)
+  expect(await replies(id)).toEqual([])
 })
 
 it('puts back in the pool a ticket still kept for another profile before a fresh worker starts on it, so the fresh worker can claim it', async () => {
   const id = await newTask('D-KEPT')
   await team.tasks.assign(id, `${(await team.thread(id)).message.task!.owner}+cc-gone0000`)
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-KEPT', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-KEPT', '--brief', 'b'], { HC_ORCH: 'to1' })
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect((await team.thread(id)).message.task?.for).toBeNull()
@@ -167,7 +253,7 @@ it('keeps a ticket kept for another profile when the fresh worker fails to start
   const id = await newTask('D-KEPTFAIL')
   const keptFor = `${(await team.thread(id)).message.task!.owner}+cc-gone0000`
   await team.tasks.assign(id, keptFor)
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-KEPTFAIL', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1', HC_RUN_FAIL: '1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-KEPTFAIL', '--brief', 'b'], { HC_ORCH: 'to1', HC_RUN_FAIL: '1' })
   expect(r.code).toBe(1)
   expect((await team.thread(id)).message.task?.for).toBe(keptFor)
 })
@@ -204,15 +290,15 @@ it('retitles its terminal on claim --ready with what it started for and the tick
 })
 
 it('names a board-tracked worker by its title and task id from the start', async () => {
-  await team.as(null).tasks.create('nawaban', { id: 'D-NAMED', text: 'perf(api): 主模型窗口按实测调大\n\nbody', labels: { key: 'D-NAMED' } })
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-NAMED', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })
+  await team.as(null).tasks.create('nawaban', { id: 'D-NAMED', text: `perf(api): 主模型窗口按实测调大\n\n${CRITERIA}`, labels: { key: 'D-NAMED' } })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-NAMED', '--brief', 'b'], { HC_ORCH: 'to1' })
   expect(r.code).toBe(0)
   expect(r.hc).toContain('claude -n api | 主模型窗口按实测调大 D-NAMED --model opus /pstack:poteto-mode')
 })
 
 it('removes the worktree and records nothing when hc run fails', async () => {
   const id = await newTask('D-FAIL')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-FAIL', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1', HC_RUN_FAIL: '1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-FAIL', '--brief', 'b'], { HC_ORCH: 'to1', HC_RUN_FAIL: '1' })
   expect(r.code).toBe(1)
   expect(r.stderr).toContain('hc run 失败，worktree 已删')
   expect(existsSync(join(tmp, 'repo-d-fail'))).toBe(false)
@@ -295,10 +381,10 @@ const note = (id: string, text: string) => team.as('cc-orch0000').reply(id, text
 
 async function laneOfTwoWhereFirstBlocksSecond(prefix: string, lane: string, secondLane = lane) {
   const first = await newTask(`${prefix}-A`)
-  const second = (await team.as(null).tasks.create('nawaban', { id: `${prefix}-B`, text: `${prefix}-B`, labels: { key: `${prefix}-B` }, needs: [first] })).task.id
+  const second = (await team.as(null).tasks.create('nawaban', { id: `${prefix}-B`, text: `${prefix}-B\n\n${CRITERIA}`, labels: { key: `${prefix}-B` }, needs: [first] })).task.id
   await note(first, `lane: ${lane}`)
   await note(second, `lane: ${secondLane}`)
-  const a = await dispatchInTheRepositoryAsWindowAaaa1111([`${prefix}-A`, '--brief', 'first', '--accept', 'a'], { HC_ORCH: 'to1' })
+  const a = await dispatchInTheRepositoryAsWindowAaaa1111([`${prefix}-A`, '--brief', 'first'], { HC_ORCH: 'to1' })
   expect(a.stderr).toBe('')
   expect(a.hc).toContain(`label t99 lane=${lane}`)
   return { first, second, worktree: join(tmp, `repo-${prefix.toLowerCase()}-a`) }
@@ -314,17 +400,17 @@ const cliAsWindowOf = (session: string, argv: string[]) =>
   exec('node', [CLI, ...argv], { cwd: repo, env: { ...process.env, BOARD_URL: url, BOARD_TOKEN: SECRET, XDG_CONFIG_HOME: tmp, NAWABAN_BOARD_DIR: tmp, CLAUDE_CODE_SESSION_ID: session, HC_TERMINAL_ID: '' } })
 
 it('assigns the next task of a lane to the worker running it, which alone may claim it, and pushes it nothing', async () => {
-  const made = async (key: string, ...more: string[]) => JSON.parse((await cliAsWindowOf('orch0000-0000', ['create', key, '--priority', 'P2', '--title', key, '--project', 'nawaban', '--json', ...more])).stdout).task.id as string
+  const made = async (key: string, ...more: string[]) => JSON.parse((await cliAsWindowOf('orch0000-0000', ['create', key, '--priority', 'P2', '--title', key, '--body', CRITERIA, '--project', 'nawaban', '--json', ...more])).stdout).task.id as string
   const first = await made('LN-A')
   const second = await made('LN-B', '--blocked-by', 'LN-A')
   await note(first, 'lane: board')
   await note(second, 'lane: board')
-  expect((await dispatchInTheRepositoryAsWindowAaaa1111(['LN-A', '--brief', 'first', '--accept', 'a'], { HC_ORCH: 'to1' })).stderr).toBe('')
+  expect((await dispatchInTheRepositoryAsWindowAaaa1111(['LN-A', '--brief', 'first'], { HC_ORCH: 'to1' })).stderr).toBe('')
   const worktree = join(tmp, 'repo-ln-a')
   await cliAsWindowOf(WORKER_SESSION, ['claim', 'LN-A'])
   await cliAsWindowOf(WORKER_SESSION, ['close', 'LN-A', '--done'])
   const hc = await fileTheLaneWorkerAt(worktree, 'board', 300_000)
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LN-B', '--brief', 'second', '--accept', 'b done'], hc)
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LN-B', '--brief', 'second'], hc)
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(r.stdout).toBe('✓ LN-B 指派给在跑的 hc t99（泳道 board），它做完手上那张自己领 · 回报给 to1\n')
@@ -332,7 +418,7 @@ it('assigns the next task of a lane to the worker running it, which alone may cl
   expect(r.stdout + r.hc).not.toContain('next turn')
   expect(existsSync(join(tmp, 'repo-ln-b'))).toBe(false)
   expect((await team.thread(second)).message.task?.claim ?? null).toBeNull()
-  expect((await replies(second)).slice(-2).map((m) => m.blocks[0]?.data ?? m.text)).toMatchObject([{ worker: 'first-of-lane', terminal: 't99', accept: 'b done' }, '派发 brief：second'])
+  expect((await replies(second)).slice(-2).map((m) => m.blocks[0]?.data ?? m.text)).toMatchObject([{ worker: 'first-of-lane', terminal: 't99', accept: ACCEPTED_BY_THE_BODY }, '派发 brief：second'])
   const another = await claimAs('cccc3333-0000', 'LN-B')
   expect(another.code).toBe(1)
   expect(another.stderr).toContain("It's assigned to another profile")
@@ -347,16 +433,16 @@ it('assigns the next task of a lane to the worker running it, which alone may cl
 })
 
 it('routes a ticket made with create --lane to that lane\'s running worker, with no lane note', async () => {
-  const made = async (key: string) => JSON.parse((await cliAsWindowOf('orch0000-0000', ['create', key, '--priority', 'P2', '--title', key, '--project', 'nawaban', '--lane', 'cli', '--json'])).stdout).task.id as string
+  const made = async (key: string) => JSON.parse((await cliAsWindowOf('orch0000-0000', ['create', key, '--priority', 'P2', '--title', key, '--body', CRITERIA, '--project', 'nawaban', '--lane', 'cli', '--json'])).stdout).task.id as string
   const first = await made('LL-A')
   const second = await made('LL-B')
   expect((await team.thread(second)).message.labels.lane).toBe('cli')
-  const a = await dispatchInTheRepositoryAsWindowAaaa1111(['LL-A', '--brief', 'first', '--accept', 'a'], { HC_ORCH: 'to1' })
+  const a = await dispatchInTheRepositoryAsWindowAaaa1111(['LL-A', '--brief', 'first'], { HC_ORCH: 'to1' })
   expect(a.stderr).toBe('')
   expect(a.hc).toContain('label t99 lane=cli')
   await cliAsWindowOf(WORKER_SESSION, ['claim', 'LL-A'])
   await cliAsWindowOf(WORKER_SESSION, ['close', 'LL-A', '--done'])
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LL-B', '--brief', 'second', '--accept', 'b'], await fileTheLaneWorkerAt(join(tmp, 'repo-ll-a'), 'cli', 10_000))
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LL-B', '--brief', 'second'], await fileTheLaneWorkerAt(join(tmp, 'repo-ll-a'), 'cli', 10_000))
   expect(r.stderr).toBe('')
   expect(r.stdout).toBe('✓ LL-B 指派给在跑的 hc t99（泳道 cli），它做完手上那张自己领 · 回报给 to1\n')
   expect((await team.thread(first)).message.task?.state).toBe('completed')
@@ -366,7 +452,7 @@ it('wakes an idle worker holding no ticket to claim the one assigned to it now',
   const { worktree } = await laneOfTwoWhereFirstBlocksSecond('LW', 'wake')
   await cliAsWindowOf(WORKER_SESSION, ['claim', 'LW-A'])
   await cliAsWindowOf(WORKER_SESSION, ['close', 'LW-A', '--done'])
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LW-B', '--brief', 'second', '--accept', 'b'], await fileTheLaneWorkerAt(worktree, 'wake', 10_000, undefined, 'done'))
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LW-B', '--brief', 'second'], await fileTheLaneWorkerAt(worktree, 'wake', 10_000, undefined, 'done'))
   expect(r.stderr).toBe('')
   expect(r.stdout).toBe('✓ LW-B 指派给在跑的 hc t99（泳道 wake），它空着，已叫它现在领 · 回报给 to1\n')
   expect(r.hc).toMatch(/^send t99 LW-B 指派给你了：跑 nawaban claim --ready 领它/m)
@@ -375,7 +461,7 @@ it('wakes an idle worker holding no ticket to claim the one assigned to it now',
 it('leaves an idle worker still holding a ticket to claim the assigned one when it finishes', async () => {
   const { worktree } = await laneOfTwoWhereFirstBlocksSecond('LH', 'hold')
   await cliAsWindowOf(WORKER_SESSION, ['claim', 'LH-A'])
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LH-B', '--brief', 'second', '--accept', 'b'], await fileTheLaneWorkerAt(worktree, 'hold', 10_000, undefined, 'idle'))
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LH-B', '--brief', 'second'], await fileTheLaneWorkerAt(worktree, 'hold', 10_000, undefined, 'idle'))
   expect(r.stderr).toBe('')
   expect(r.stdout).toContain('它做完手上那张自己领')
   expect(r.hc).not.toMatch(/^send/m)
@@ -383,7 +469,7 @@ it('leaves an idle worker still holding a ticket to claim the assigned one when 
 
 it('leaves an idle worker unwoken while the ticket assigned to it is still blocked, so claim --ready takes nothing else', async () => {
   const { worktree } = await laneOfTwoWhereFirstBlocksSecond('LK', 'blocked')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LK-B', '--brief', 'second', '--accept', 'b'], await fileTheLaneWorkerAt(worktree, 'blocked', 10_000, undefined, 'done'))
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LK-B', '--brief', 'second'], await fileTheLaneWorkerAt(worktree, 'blocked', 10_000, undefined, 'done'))
   expect(r.stderr).toBe('')
   expect(r.stdout).toContain('它做完手上那张自己领')
   expect(r.hc).not.toMatch(/^send/m)
@@ -391,7 +477,7 @@ it('leaves an idle worker unwoken while the ticket assigned to it is still block
 
 it('assigns a task still blocked in its lane to the same worker and leaves the claim to it', async () => {
   const { second, worktree } = await laneOfTwoWhereFirstBlocksSecond('LQ', 'queue')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LQ-B', '--brief', 'second', '--accept', 'b'], await fileTheLaneWorkerAt(worktree, 'queue', 10_000))
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['LQ-B', '--brief', 'second'], await fileTheLaneWorkerAt(worktree, 'queue', 10_000))
   expect(r.stderr).toBe('')
   expect(r.stdout).toContain('✓ LQ-B 指派给在跑的 hc t99（泳道 queue）')
   expect(r.hc).not.toMatch(/^send/m)
@@ -412,7 +498,7 @@ it('refuses to assign to a running worker whose profile its labels do not name, 
   await git(repo, 'worktree', 'add', '-q', '-b', 'wt/d-noprof-w', worktree, 'main')
   await mkdir(join(tmp, 'workers'), { recursive: true })
   await writeFile(join(tmp, 'workers', 't93.json'), JSON.stringify({ state: 'live', name: 'anon', cwd: worktree, labels: {} }))
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-NOPROF', '--to', 't93', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-NOPROF', '--to', 't93', '--brief', 'b'], { HC_ORCH: 'to1' })
   expect(r.code).toBe(1)
   expect(r.stderr).toContain('加 --new')
   expect(await replies(id)).toEqual([])
@@ -427,7 +513,7 @@ it.each([
 ])('starts a new worker when $why', async ({ lane, secondLane, tokens, argv, passedOver, startedAs }) => {
   const prefix = `LF${lane.toUpperCase()}`
   const { worktree } = await laneOfTwoWhereFirstBlocksSecond(prefix, lane, secondLane)
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111([`${prefix}-B`, ...argv, '--brief', 'second', '--accept', 'b'], await fileTheLaneWorkerAt(worktree, lane, tokens, startedAs))
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111([`${prefix}-B`, ...argv, '--brief', 'second'], await fileTheLaneWorkerAt(worktree, lane, tokens, startedAs))
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(r.hc).toMatch(/^run --bg/m)
@@ -441,7 +527,7 @@ it('refuses --to an orchestrator, saying --to is for workers, and starts nothing
   await newTask('D-TO-ORCH')
   await mkdir(join(tmp, 'workers'), { recursive: true })
   await writeFile(join(tmp, 'workers', 'to2.json'), JSON.stringify({ state: 'live', cwd: repo, labels: { role: 'orchestrator' } }))
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-TO-ORCH', '--to', 'to2', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-TO-ORCH', '--to', 'to2', '--brief', 'b'], { HC_ORCH: 'to1' })
   expect(r.code).toBe(1)
   expect(r.stderr).toContain('--to to2 是编排者')
   expect(r.hc).not.toMatch(/^(run|send)/m)
@@ -449,7 +535,7 @@ it('refuses --to an orchestrator, saying --to is for workers, and starts nothing
 
 it('refuses --to a terminal outside this repository, and starts nothing', async () => {
   await newTask('D-TO')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-TO', '--to', 'tnowhere', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-TO', '--to', 'tnowhere', '--brief', 'b'], { HC_ORCH: 'to1' })
   expect(r.code).toBe(1)
   expect(r.stderr).toContain('--to tnowhere 不是活着的终端')
   expect(r.hc).not.toMatch(/^(run|send)/m)
@@ -586,7 +672,7 @@ it('prints no worker section in status when no worker lives in this repository',
 
 it('records the checks on the ticket for merge to run, and puts them in the brief', async () => {
   const id = await newTask('D-CHK')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-CHK', '--brief', 'b', '--accept', 'a', '--check', 'pnpm test', '--check', "grep -q 'x' f"], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-CHK', '--brief', 'b', '--check', 'pnpm test', '--check', "grep -q 'x' f"], { HC_ORCH: 'to1' })
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect(r.hc).toContain("  grep -q 'x' f")
   expect((await replies(id)).map((m) => m.text)).toContain('验收检查：["pnpm test","grep -q \'x\' f"]')
@@ -625,15 +711,26 @@ it('routes a ticket with no lane to the running worker whose changes the brief n
   const worktree = await worktreeChanging('ov-a', 'board/src/dispatch.ts')
   const hc = await fileTheLaneWorkerAt(worktree, 'other', 10_000)
   const id = await newTask('OV-B')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-B', '--brief', '改 src/dispatch.ts 的路由', '--accept', 'a'], hc)
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-B', '--brief', '改 src/dispatch.ts 的路由'], hc)
   expect(r.stderr).toBe('')
   expect(r.stdout).toBe('✓ OV-B 指派给在跑的 hc t99（改动文件重叠：board/src/dispatch.ts），它做完手上那张自己领 · 回报给 to1\n')
   expect(r.hc).not.toMatch(/^run/m)
   expect((await team.thread(id)).message.task?.for).toMatch(/\+cc-bbbb2222$/)
   await newTask('OV-C')
-  const apart = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-C', '--brief', '改 web/src/api.ts', '--accept', 'a'], hc)
+  const apart = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-C', '--brief', '改 web/src/api.ts'], hc)
   expect(apart.stdout).toMatch(/^✓ 派出 OV-C → hc t99 /)
   expect(apart.hc).toMatch(/^run --bg/m)
+})
+
+it('routes a ticket with no lane by the paths in its body, and records no older brief for the worker that picks it up', async () => {
+  const worktree = await worktreeChanging('ov-body', 'board/src/body.ts')
+  const hc = await fileTheLaneWorkerAt(worktree, 'other', 10_000)
+  const id = await newTask('OV-BODY', `改 board/src/body.ts\n\n${CRITERIA}`)
+  await note(id, '派发 brief：上一次派的')
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-BODY'], hc)
+  expect(r.stderr).toBe('')
+  expect(r.stdout).toContain('✓ OV-BODY 指派给在跑的 hc t99（改动文件重叠：board/src/body.ts）')
+  expect((await replies(id)).at(-1)?.text).toBe('派发 brief：照票正文和票上最新的决定')
 })
 
 it('names in a new worker\'s brief the running workers whose changes overlap it, with the tickets they hold, and how to read them', async () => {
@@ -642,10 +739,10 @@ it('names in a new worker\'s brief the running workers whose changes overlap it,
   const held = (await team.as(null).tasks.create('nawaban', { id: 'PEER-HELD', text: 'PEER-HELD', labels: { key: 'PEER-HELD', terminal: LANE_WORKER } })).task.id
   await team.as('cc-bbbb2222').tasks.claim(held, { lease: 3600 })
   await newTask('PEER-NEW')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['PEER-NEW', '--brief', '改 board/src/peer.ts', '--accept', 'a', '--new'], hc)
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['PEER-NEW', '--brief', '改 board/src/peer.ts', '--new'], hc)
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect(r.hc).toContain('先 nawaban show <它的票> 读对方票的最新进展；只读，不给对方发消息；要对方配合的写到对方票上，由编排者转）：\n  hc t99 ')
-  expect(r.hc).toMatch(/^ {2}hc t99 .*\bPEER-HELD：board\/src\/peer\.ts\n验收：a$/m)
+  expect(r.hc).toMatch(/^ {2}hc t99 .*\bPEER-HELD：board\/src\/peer\.ts\n验收：照票正文的完成标准/m)
 })
 
 it('names the ticket a peer holds by its dispatch record when its claim left no terminal label, as a Codex worker\'s does', async () => {
@@ -655,7 +752,7 @@ it('names the ticket a peer holds by its dispatch record when its claim left no 
   await note(held, block('nawaban-dispatch@2', { worker: 'cx', terminal: LANE_WORKER, accept: 'a', orchestrator: 'to1', agent: 'codex' }))
   await team.as('cx-cccc3333').tasks.claim(held, { lease: 3600 })
   await newTask('PEER-CX-NEW')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['PEER-CX-NEW', '--brief', '改 board/src/peer-cx.ts', '--accept', 'a', '--new'], hc)
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['PEER-CX-NEW', '--brief', '改 board/src/peer-cx.ts', '--new'], hc)
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect(r.hc).toMatch(/^ {2}hc t99 .*\bPEER-CX：board\/src\/peer-cx\.ts$/m)
 })
@@ -664,7 +761,7 @@ it('does not queue behind a worker on a directory-only brief, and says to name f
   const worktree = await worktreeChanging('ov-dir', 'scripts/other.ts')
   const hc = await fileTheLaneWorkerAt(worktree, 'other', 10_000)
   await newTask('OV-D')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-D', '--brief', '整理 scripts/ 下的脚本', '--accept', 'a'], hc)
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-D', '--brief', '整理 scripts/ 下的脚本'], hc)
   expect(r.stdout).toMatch(/^✓ 派出 OV-D → hc t99 /)
   expect(r.stdout).toContain('路径只写到目录，写到具体文件才能判重叠')
   expect(r.hc).toMatch(/^run --bg/m)
@@ -695,7 +792,7 @@ it('counts uncommitted changes as the worker\'s own', async () => {
   const worktree = await worktreeChanging('ov-u', 'docs/notes.md', false)
   const hc = await fileTheLaneWorkerAt(worktree, 'other', 10_000)
   await newTask('OV-U')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-U', '--brief', '补 docs/notes.md 一段', '--accept', 'a'], hc)
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-U', '--brief', '补 docs/notes.md 一段'], hc)
   expect(r.stdout).toContain('指派给在跑的 hc t99（改动文件重叠：docs/notes.md）')
 })
 
@@ -703,7 +800,7 @@ it('leaves an overlapping worker that runs another model and opens a new one', a
   const worktree = await worktreeChanging('ov-m', 'herdr/x.js')
   const hc = await fileTheLaneWorkerAt(worktree, 'other', 10_000, ['claude', '--model', 'sonnet'])
   await newTask('OV-M')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-M', '--brief', '改 herdr/x.js', '--accept', 'a'], hc)
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['OV-M', '--brief', '改 herdr/x.js'], hc)
   expect(r.stdout).toContain('跳过了 t99 跑的是别的 agent 或模型')
 })
 
@@ -793,7 +890,7 @@ it('opens a new worker on the board when the routed worker\'s worktree is gone, 
   await mergedPullRequestFrom('wt/w-gone', ['scripts/gen-gone.ts'])
   const ls = await fileWorker('t1gn', gone, 1_000)
   await newTask('RA-GONE')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['RA-GONE', '--brief', '改 scripts/gen-gone.ts', '--accept', 'a'], { HC_ORCH: 'to1', HC_LS_WORKERS: ls })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['RA-GONE', '--brief', '改 scripts/gen-gone.ts'], { HC_ORCH: 'to1', HC_LS_WORKERS: ls })
   expect(r.stderr).toBe('')
   expect(r.stdout).toContain('跳过了 t1gn 的 worktree 已删')
   expect(r.hc).toMatch(/^run --bg/m)
@@ -835,7 +932,7 @@ it('looks up a merged pull request as the repository\'s GitHub account', async (
 
 it('builds the worktree in the repository of the ticket project, not the one dispatch runs in', async () => {
   await newTask('D-ELSEWHERE')
-  const r = await nawabanInTheRepositoryAsWindowAaaa1111('dispatch', ['D-ELSEWHERE', '--brief', 'b', '--accept', 'a', '--new'], { HC_ORCH: 'to1', HC_ORCH_CWD: roubao }, roubao)
+  const r = await nawabanInTheRepositoryAsWindowAaaa1111('dispatch', ['D-ELSEWHERE', '--brief', 'b', '--new'], { HC_ORCH: 'to1', HC_ORCH_CWD: roubao }, roubao)
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect(existsSync(join(tmp, 'roubao-d-elsewhere'))).toBe(false)
   expect((await git(join(tmp, 'repo-d-elsewhere'), 'remote', 'get-url', 'origin')).stdout.trim()).toBe(join(tmp, 'origin.git'))
@@ -852,9 +949,9 @@ async function roubaoCarriesItsOwnMergeScript() {
 
 it('briefs a ticket of a repository with scripts/merge.sh to merge with it, and one of a repository without to nawaban merge', async () => {
   await roubaoCarriesItsOwnMergeScript()
-  await team.as(null).tasks.create('roubao', { id: 'D-ROUBAO', text: 'D-ROUBAO', labels: { key: 'D-ROUBAO' } })
+  await team.as(null).tasks.create('roubao', { id: 'D-ROUBAO', text: `D-ROUBAO\n\n${CRITERIA}`, labels: { key: 'D-ROUBAO' } })
   await newTask('D-NAWABAN')
-  const dispatched = async (key: string) => (await dispatchInTheRepositoryAsWindowAaaa1111([key, '--brief', 'b', '--accept', 'a', '--check', 'true', '--new'], { HC_ORCH: 'to1' })).hc
+  const dispatched = async (key: string) => (await dispatchInTheRepositoryAsWindowAaaa1111([key, '--brief', 'b', '--check', 'true', '--new'], { HC_ORCH: 'to1' })).hc
   const inRoubao = await dispatched('D-ROUBAO')
   expect(inRoubao).toContain('跑 scripts/merge.sh <PR 号>')
   expect(inRoubao).toContain('nawaban close D-ROUBAO --done')
@@ -879,7 +976,7 @@ it('prints the same merge command on claim --ready in a worktree whose origin/ma
 
 it('refuses a ticket whose project has no repository in repos.json, and starts nothing', async () => {
   const id = (await team.as(null).tasks.create('unlisted', { id: 'D-UNLISTED', text: 'D-UNLISTED', labels: { key: 'D-UNLISTED' } })).task.id
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-UNLISTED', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-UNLISTED', '--brief', 'b'], { HC_ORCH: 'to1' })
   expect(r.code).toBe(1)
   expect(stable(r.stderr, tmp)).toMatchInlineSnapshot(`
     "✗ D-UNLISTED 的项目 unlisted 在 <tmp>/board/repos.json 里没登记 git 仓库，不知道 worktree 建在哪

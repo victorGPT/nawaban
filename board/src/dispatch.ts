@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { block, board, type MessageView } from '@vercel/board'
 import { checkValue } from '@vercel/board/schemas'
-import { accountElseNull } from './github-account.ts'
+import { accountElseNull, FENCED_OR_COMMENTED_EXAMPLE_UNCLOSED_RUNS_TO_THE_END } from './github-account.ts'
+import { githubIssueOfTask } from './github-tasks.ts'
 import { projectOfThisRepository, reposReadOnEveryUseSoEditsNeedNoRestart } from './impact.ts'
 import { claudeTranscriptOf } from './narrate.ts'
 import { SCHEMAS } from './schemas.ts'
@@ -60,16 +61,17 @@ const CLAIM_LEASE = '1h'
 const LANE_NOTE = /^\s*lane:\s*(\S.*?)\s*$/
 const BRIEF_NOTE = '派发 brief：'
 const NEXT_BRIEF = '照票正文和票上最新的决定'
+const ACCEPTED_BY_THE_BODY = '照票正文的完成标准逐条贴证据；做不到的写天花板和原因'
 export const NEXT_ACCEPT = '照票上 Acceptance criteria；开 PR 不合并'
 const NOTHING_TO_CLAIM = ['nothing_ready', 'timeout']
 const WAITING_FOR_INPUT = ['done', 'idle']
 type Agent = keyof typeof WORKER_ARGV
 const isAgent = (name: string): name is Agent => Object.hasOwn(WORKER_ARGV, name)
-const USAGE = `用法：nawaban dispatch [<票>] --brief "<目标、范围>" --accept "<怎样算做完>" [--check '<验收命令>']... [--name <worker>] [--agent ${Object.keys(WORKER_ARGV).join('|')}] [--model <m>] [--to <终端> | --new]`
+const USAGE = `用法：nawaban dispatch <票 | --name <worker> --brief "<目标、范围>" --accept "<怎样算做完>"> [--brief "<票正文之外的>"] [--check '<验收命令>']... [--agent ${Object.keys(WORKER_ARGV).join('|')}] [--model <m>] [--to <终端> | --new]`
 const USAGE_NEXT = 'nawaban dispatch --help 看每个参数'
 
 type Args = { ref: string | undefined; name: string | undefined; brief: string; accept: string; checks: string[]; agent: Agent; model: string | undefined; to: string | undefined; fresh: boolean }
-type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null }
+type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null; body: string }
 type Worktree = { path: string; branch: string }
 export type Terminal = { address: string; name?: string; state?: string; status?: { state?: string }; status_ms?: number; cwd?: string; foreground?: { cwd?: string; pid?: number }; argv?: string[]; labels?: Record<string, string> }
 type Seat = { reuse: Terminal; task: MessageView; by: string | null; hint: string | null } | { reuse: null; passedOver: string[]; hint: string | null; overlaps: Overlap[] }
@@ -189,9 +191,9 @@ function parseDispatchArgs(argv: string[]): Args {
     },
   })
   const [ref] = positionals
-  if (positionals.length > 1 || !(ref || a.name) || !a.brief || !a.accept || !isAgent(a.agent!) || (a.to && a.new)) throw new Refused(USAGE, 2, USAGE_NEXT)
+  if (positionals.length > 1 || (ref ? a.accept : !a.name || !a.brief || !a.accept) || !isAgent(a.agent!) || (a.to && a.new)) throw new Refused(USAGE, 2, USAGE_NEXT)
   if (a.check?.length && !ref) throw new Refused('--check 记在票上，merge 时跑：不带票的派发没有票可记', 2)
-  return { ref, name: a.name, brief: a.brief, accept: a.accept, checks: a.check ?? [], agent: a.agent, model: a.model, to: a.to, fresh: !!a.new }
+  return { ref, name: a.name, brief: a.brief ?? NEXT_BRIEF, accept: a.accept ?? ACCEPTED_BY_THE_BODY, checks: a.check ?? [], agent: a.agent, model: a.model, to: a.to, fresh: !!a.new }
 }
 
 async function refuseBeforeAnythingStarts(a: Args): Promise<Checked> {
@@ -207,7 +209,23 @@ async function refuseBeforeAnythingStarts(a: Args): Promise<Checked> {
   const name = a.name ?? a.ref!.toLowerCase()
   const who = a.ref ?? name
   if (!WORKER_NAME.test(name)) throw new Refused(`--name 只收 1 到 32 个 a-z 0-9 - _：${name}`, 2)
-  return { as, task, root, orch, name, who, lane: task ? await laneOf(task) : null }
+  const body = task ? await bodyOf(task, root) : ''
+  if (task && !saysWhatCountsAsDone(body)) throw new Refused(`${a.ref} 的正文没有完成标准`, 1, `在${issueOf(task) ? ' issue ' : '票'}正文加一节「## 验收」（或 Acceptance criteria、完成标准、完成），下面逐条写怎样算做完`)
+  return { as, task, root, orch, name, who, lane: task ? await laneOf(task) : null, body }
+}
+
+const CRITERIA_UNDER_A_HEADING = /^ {0,3}(#{1,6})[ \t]+(?:acceptance criteria|验收|完成标准|完成)[ \t#]*$(?:\s+\1#+(?:[ \t].*)?$)*\s+(?!#{1,6}(?:[ \t]|$))\S/im
+
+export const saysWhatCountsAsDone = (body: string) =>
+  CRITERIA_UNDER_A_HEADING.test(body.replace(FENCED_OR_COMMENTED_EXAMPLE_UNCLOSED_RUNS_TO_THE_END, (example) => (example.includes('<!--') ? '' : '```')))
+
+const issueOf = (task: MessageView) => (task.labels.issue ? `https://github.com/${task.labels.issue.replace('#', '/issues/')}` : githubIssueOfTask(task)?.toString())
+
+async function bodyOf(task: MessageView, root: string): Promise<string> {
+  const issue = issueOf(task)
+  const body = issue ? await ghInRepositoryElseNull(root, ['issue', 'view', issue, '--json', 'body', '--jq', '.body']) : task.text.split('\n').slice(1).join('\n')
+  if (body === null) throw new Refused(`读不到 ${key(task)} 的 issue 正文：gh issue view ${issue} 失败`)
+  return body
 }
 
 async function laneOf(task: MessageView): Promise<string | null> {
@@ -287,21 +305,15 @@ async function filesChangedIn(worktree: string): Promise<string[]> {
 
 const linesOf = (out: string | null | undefined) => (out ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
 
-async function filesOfTheMergedPullRequestFrom(root: string, branch: string): Promise<string[]> {
+async function ghInRepositoryElseNull(root: string, args: string[]): Promise<string | null> {
   const account = await accountElseNull(root)
   const token = account && (await stdoutOrNullOnFailure('gh', ['auth', 'token', '--user', account]))?.trim()
-  if (account && !token) return []
-  try {
-    const { stdout } = await exec('gh', ['pr', 'list', '--head', branch, '--state', 'merged', '--limit', '1', '--json', 'files', '--jq', '.[0].files[]?.path'], {
-      cwd: root,
-      timeout: PROBE_TIMEOUT_MS,
-      env: token ? { ...process.env, GH_TOKEN: token } : process.env,
-    })
-    return linesOf(stdout)
-  } catch {
-    return []
-  }
+  if (account && !token) return null
+  return exec('gh', args, { cwd: root, timeout: PROBE_TIMEOUT_MS, env: token ? { ...process.env, GH_TOKEN: token } : process.env }).then((r) => r.stdout, () => null)
 }
+
+const filesOfTheMergedPullRequestFrom = async (root: string, branch: string) =>
+  linesOf(await ghInRepositoryElseNull(root, ['pr', 'list', '--head', branch, '--state', 'merged', '--limit', '1', '--json', 'files', '--jq', '.[0].files[]?.path']))
 
 const worktreeNameOf = (root: string, cwd: string) => basename(cwd).slice(basename(root).length + 1)
 
@@ -320,15 +332,9 @@ async function filesOnTheWorkersMind(root: string, cwd: string): Promise<string[
 }
 
 async function workersOfRepository(root: string): Promise<Terminal[]> {
-  let terminals: Terminal[]
-  try {
-    terminals = JSON.parse((await stdoutOrNullOnFailure('hc', ['ls', '--json'])) ?? '').terminals ?? []
-  } catch {
-    return []
-  }
   const found: Terminal[] = []
-  for (const t of terminals) {
-    if (t.state !== 'live' || !t.cwd) continue
+  for (const t of await liveTerminals()) {
+    if (!t.cwd) continue
     const inAWorktree = removedWorktreeOf(root, t.cwd) || (existsSync(t.cwd) && (await mainCheckoutRealPathOf(t.cwd)) === root && (await realpath(t.cwd)) !== root)
     const full = inAWorktree ? await terminalOf(t.address) : null
     if (full && full.labels?.role !== 'orchestrator') found.push({ ...t, ...full })
@@ -384,6 +390,7 @@ async function crowdedWarning(root: string): Promise<string | null> {
 }
 
 async function seatFor(c: Checked, a: Args): Promise<Seat> {
+  const scope = `${c.body}\n${a.brief}`
   if (a.to) {
     if (!c.task) throw new Refused('--to 把票指派给 worker 去领：不带票时去掉 --to，新开 worker', 2)
     const t = await terminalOf(a.to)
@@ -392,8 +399,8 @@ async function seatFor(c: Checked, a: Args): Promise<Seat> {
     if (!t.cwd || (await mainCheckoutRealPathOf(t.cwd)) !== c.root) throw new Refused(`--to ${a.to} 的 worktree 不属于 ${c.root}：${t.cwd ?? '没有 cwd'}`, 1, '去掉 --to 自动路由，或 --new 新开 worker')
     return { reuse: t, task: c.task, by: null, hint: null }
   }
-  if (a.fresh || !c.task) return { reuse: null, passedOver: [], hint: null, overlaps: await workersTouching(c.root, splitByFileOrDirectory(c.root, a.brief).files) }
-  const route = await routeByAffinity(c.root, c.lane, a.brief, a)
+  if (a.fresh || !c.task) return { reuse: null, passedOver: [], hint: null, overlaps: await workersTouching(c.root, splitByFileOrDirectory(c.root, scope).files) }
+  const route = await routeByAffinity(c.root, c.lane, scope, a)
   if (route.reuse && !existsSync(route.reuse.cwd!)) return { reuse: null, passedOver: [...route.passedOver, `${route.reuse.address} 的 worktree 已删`], hint: route.hint, overlaps: route.overlaps.filter((o) => o.t !== route.reuse) }
   return route.reuse ? { reuse: route.reuse, task: c.task, by: route.by, hint: route.hint } : { reuse: null, passedOver: route.passedOver, hint: route.hint, overlaps: route.overlaps }
 }
@@ -456,7 +463,7 @@ const freshWorktreeLine = (wt: Worktree, merge: string) =>
 const reusedWorktreeLine = (wt: Worktree, merge: string) =>
   `worktree：接着用 ${wt.path}，先 git fetch origin main && git switch -c ${wt.branch} origin/main，只在这个分支上改、提交和开 PR，不另开分支。${merge}`
 
-type ReportsVia = { ref: string } | { name: string; orch: string }
+type ReportsVia = { ref: string; issue: string | undefined } | { name: string; orch: string }
 
 const CHECKS_HEAD = '验收检查（nawaban merge 合并前用看板的 tasks run 在 PR head 上逐条跑，全过才合并并关票；有一条非 0 就拒合，票记 failed 和输出尾巴。先在本地跑过）：'
 const CHECKS_HEAD_WHERE_THE_WORKER_RUNS_THEM = '验收检查（合并前自己在 PR head 上逐条跑，全过才合并，结果记票）：'
@@ -469,7 +476,7 @@ const SPEND_ROUND_TRIPS_LINE = '省往返：独立的只读调用一次发完；
 function briefReportingTo(via: ReportsVia, brief: string, accept: string, worktreeLine: string, ownScript: string | null, firstSteps: string[] = [], checks: string[] = [], peers: string[] = []): string {
   const [task, reportLines] =
     'ref' in via
-      ? [`${via.ref}（nawaban show ${via.ref} 看全文；认领、进展、关闭用 nawaban claim|event|close 记）`, [`  nawaban tell ${via.ref} "完成 PR #<号>"`, `  nawaban tell ${via.ref} "受阻，详情在票上"`]]
+      ? [`${via.ref}（nawaban show ${via.ref} --all 看全文和全部历史${via.issue ? `，正文 gh issue view ${via.issue}` : ''}；认领、进展、关闭用 nawaban claim|event|close 记）`, [`  nawaban tell ${via.ref} "完成 PR #<号>"`, `  nawaban tell ${via.ref} "受阻，详情在票上"`]]
       : [via.name, [`  hc send ${via.orch} "回报：${via.name} 完成 PR #<号>"`, `  hc send ${via.orch} "回报：${via.name} 受阻，详情在票上"`]]
   return [
     `任务：${task}`,
@@ -591,10 +598,10 @@ export async function pickupBrief(task: MessageView, worktree: string): Promise<
   const accept = lastDispatchOf(replies)?.accept ?? NEXT_ACCEPT
   const declareFirst = `这张已替你认领，但认领时没登记 KR 影响：先跑 nawaban event ${ref} impact --o "<O 名>" --kr "<KR>=toward|away|hold"（纯基础设施写 --o 无），不然 merge 会拦`
   const root = await mainCheckoutRealPathOf(worktree)
-  const others = root ? (await workersTouching(root, splitByFileOrDirectory(root, brief).files)).filter((o) => o.t.address !== process.env.HC_TERMINAL_ID) : []
+  const others = root ? (await workersTouching(root, splitByFileOrDirectory(root, `${await bodyOf(task, root).catch(() => '')}\n${brief}`).files)).filter((o) => o.t.address !== process.env.HC_TERMINAL_ID) : []
   await stdoutOrNullOnFailure('git', ['-C', worktree, 'fetch', '-q', 'origin', 'main'])
   const ownScript = await ownMergeScriptOf(worktree).catch(() => null)
-  return briefReportingTo({ ref }, brief, accept, reusedWorktreeLine({ path: worktree, branch: `wt/${ref.toLowerCase()}` }, mergeLineOf(ref, ownScript)), ownScript, [declareFirst], checksOf(replies), await peersLines(task.channel, others))
+  return briefReportingTo({ ref, issue: issueOf(task) }, brief, accept, reusedWorktreeLine({ path: worktree, branch: `wt/${ref.toLowerCase()}` }, mergeLineOf(ref, ownScript)), ownScript, [declareFirst], checksOf(replies), await peersLines(task.channel, others))
 }
 
 export async function claimReady(wait: string | undefined, project: string | undefined): Promise<Said> {
@@ -649,32 +656,22 @@ const claimableNowByAnIdleWorkerHoldingNothing = async (task: MessageView, worke
 const wakeToClaim = async (worker: Terminal, who: string) =>
   (await stdoutOrNullOnFailure('hc', ['send', worker.address, `${who} 指派给你了：跑 nawaban claim --ready 领它，照打印的 brief 在这个 worktree 切新分支接着做`])) !== null
 
-async function recordDispatchAsThisWindow(c: Checked, a: Args, address: string, worker = c.name) {
+async function recordDispatchAndChecksAsThisWindow(c: Checked, a: Args, address: string, worker = c.name) {
   const model = a.model ?? (a.agent === 'claude' ? CLAUDE_MODEL_WHEN_NONE_IS_NAMED : undefined)
   const value = { worker, terminal: address, accept: a.accept, orchestrator: c.orch, agent: a.agent, ...(model ? { model } : {}) }
-  const why = checkValue(SCHEMAS['nawaban-dispatch@2'].schema, value)
-  try {
+  await recordAfterTheHandover(c, address, '派发', () => {
+    const why = checkValue(SCHEMAS['nawaban-dispatch@2'].schema, value)
     if (why) throw new Error(why)
-    if (c.task) await board().as(c.as).reply(c.task.id, block('nawaban-dispatch@2', value))
-  } catch (error) {
-    throw new Refused(`已派给 hc ${address}，但记到 ${a.ref} 上失败：${(error as Error).message}`)
-  }
+    return block('nawaban-dispatch@2', value)
+  })
+  if (a.checks.length) await recordAfterTheHandover(c, address, '验收检查', () => `${CHECKS_NOTE}${JSON.stringify(a.checks)}`)
 }
 
-async function recordChecksMergeRuns(c: Checked, a: Args, address: string) {
-  if (!c.task || !a.checks.length) return
+async function recordAfterTheHandover(c: Checked, address: string, what: string, said: () => string) {
   try {
-    await board().as(c.as).reply(c.task.id, `${CHECKS_NOTE}${JSON.stringify(a.checks)}`)
+    if (c.task) await board().as(c.as).reply(c.task.id, said())
   } catch (error) {
-    throw new Refused(`已派给 hc ${address}，但记验收检查到 ${a.ref} 上失败：${(error as Error).message}`)
-  }
-}
-
-async function recordBriefThePickupReads(c: Checked, a: Args, task: MessageView, address: string) {
-  try {
-    await board().as(c.as).reply(task.id, `${BRIEF_NOTE}${a.brief}`)
-  } catch (error) {
-    throw new Refused(`已把 ${a.ref} 指派给 hc ${address}，但记 brief 失败：${(error as Error).message}`)
+    throw new Refused(`已派给 hc ${address}，但记${what}到 ${c.who} 上失败：${(error as Error).message}`)
   }
 }
 
@@ -692,9 +689,8 @@ export function dispatch(argv: string[]): Promise<number> {
     if (seat.reuse) {
       const worker = seat.reuse
       const as = await assignToRunningWorker(seat.task, worker)
-      await recordDispatchAsThisWindow(checked, a, worker.address, worker.name ?? worker.address)
-      await recordChecksMergeRuns(checked, a, worker.address)
-      await recordBriefThePickupReads(checked, a, seat.task, worker.address)
+      await recordDispatchAndChecksAsThisWindow(checked, a, worker.address, worker.name ?? worker.address)
+      await recordAfterTheHandover(checked, worker.address, ' brief ', () => `${BRIEF_NOTE}${a.brief}`)
       const woken = (await claimableNowByAnIdleWorkerHoldingNothing(seat.task, worker, as)) && (await wakeToClaim(worker, checked.who))
       const when = woken ? '它空着，已叫它现在领' : '它做完手上那张自己领'
       const why = seat.by && !checked.lane ? `（${seat.by}）` : lane
@@ -707,11 +703,10 @@ export function dispatch(argv: string[]): Promise<number> {
     const wt = await worktreeOffOriginMain(checked.root, checked.name)
     const peers = await peersLines(checked.task?.channel, seat.overlaps)
     const ownScript = a.ref ? await ownMergeScriptOf(wt.path) : null
-    const brief = briefReportingTo(a.ref ? { ref: a.ref } : { name: checked.name, orch: checked.orch }, a.brief, a.accept, freshWorktreeLine(wt, a.ref ? mergeLineOf(a.ref, ownScript) : MERGE_LINE_WITH_NO_TICKET_FOR_NAWABAN_MERGE_TO_FIND), ownScript, [], a.checks, peers)
+    const brief = briefReportingTo(a.ref ? { ref: a.ref, issue: checked.task ? issueOf(checked.task) : undefined } : { name: checked.name, orch: checked.orch }, a.brief, a.accept, freshWorktreeLine(wt, a.ref ? mergeLineOf(a.ref, ownScript) : MERGE_LINE_WITH_NO_TICKET_FOR_NAWABAN_MERGE_TO_FIND), ownScript, [], a.checks, peers)
     const address = await startWorkerElseRemoveWorktree(checked, a, wt, brief)
     if (checked.task?.task?.for) await boardCliElseNothingToClaim(['tasks', 'assign', checked.task.id, '--pool', '--json'], `已派给 hc ${address}，但 ${checked.who} 还排给 ${checked.task.task.for}，放回公共池失败，它领不了`)
-    await recordDispatchAsThisWindow(checked, a, address)
-    await recordChecksMergeRuns(checked, a, address)
+    await recordDispatchAndChecksAsThisWindow(checked, a, address)
     if (checked.lane) await stdoutOrNullOnFailure('hc', ['label', address, `lane=${checked.lane}`])
     const passedOver = seat.passedOver.length ? `，跳过了 ${seat.passedOver.join('；')}` : ''
     return {
