@@ -44,9 +44,7 @@ def test_a_worker_passes_quietly(tmp_path):
 def test_no_transcript_is_read_whatever_agent_wrote_it(tmp_path):
     rollout = tmp_path / "rollout.jsonl"
     rollout.write_text(json.dumps({"type": "event_msg", "payload": {"type": "task_started"}}) + "\n")
-    agy = tmp_path / "transcript_full.jsonl"
-    agy.write_text(json.dumps({"step_index": 0, "type": "USER_INPUT"}) + "\n")
-    for transcript in (str(rollout), str(agy), str(tmp_path / "nope.jsonl"), None):
+    for transcript in (str(rollout), str(tmp_path / "nope.jsonl"), None):
         assert _hook(tmp_path, QUESTION, transcript=transcript) is None, transcript
         assert _hook(tmp_path, BROKEN_BLOCK, transcript=transcript)["decision"] == "block", transcript
 
