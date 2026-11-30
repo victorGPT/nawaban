@@ -60,7 +60,7 @@ function App() {
   return (
     <Hardware>
       <Navbar label="页面" items={TABS.map((t) => ({ label: TAB_NAMES[t], href: '#' + t, current: route().tab === t }))} />
-      <Switch fallback={projects() ? <EmptyLine>看板上还没有项目</EmptyLine> : <Reading failure={failure()} onRetry={readAgain} />}>
+      <Switch fallback={projects() && !failure() ? <EmptyLine>看板上还没有项目</EmptyLine> : <Reading failure={failure()} onRetry={readAgain} />}>
         <Match when={route().tab === 'decide' && names().length}>
           <DecidePage projects={names()} changes={changes()} />
         </Match>

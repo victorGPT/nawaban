@@ -37,8 +37,8 @@ export function OkrPage(props: { project: string; projects: string[]; onPick: (n
       >
         <ProjectPicker value={props.project} choices={props.projects} onPick={props.onPick} />
       </PageHead>
-      <Show when={shown()} fallback={<Reading onRetry={props.onRetry} />}>
-        <Show when={!shown()!.failure} fallback={<Reading failure={shown()!.failure} onRetry={props.onRetry} />}>
+      <Show when={shown()} fallback={<Reading of={props.project} onRetry={props.onRetry} />}>
+        <Show when={!shown()!.failure} fallback={<Reading of={props.project} failure={shown()!.failure} onRetry={props.onRetry} />}>
           <Show when={view()} fallback={<EmptyLine>{O.noObjective}</EmptyLine>}>
             {(v) => (
               <For each={v().objectives}>

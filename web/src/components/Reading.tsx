@@ -6,22 +6,22 @@ import { Lamp } from './Lamp'
 
 const SLOW_AFTER_MS = 4000
 
-export function Reading(props: { failure?: Failure | null; onRetry: () => void }) {
-  const [slow, setSlow] = createSignal(false)
+export function Reading(props: { of?: string; failure?: Failure | null; onRetry: () => void }) {
+  const [slowOn, setSlowOn] = createSignal('')
   const [tries, setTries] = createSignal(0)
   const [retriedAfter, setRetriedAfter] = createSignal<Failure | null>(null)
+  const attempt = () => `${tries()} ${props.of ?? ''}`
   createEffect(
-    () => tries(),
-    () => {
-      const timer = setTimeout(() => setSlow(true), SLOW_AFTER_MS)
+    attempt,
+    (mine) => {
+      const timer = setTimeout(() => setSlowOn(mine), SLOW_AFTER_MS)
       return () => clearTimeout(timer)
     },
   )
   const failure = () => (props.failure && props.failure !== retriedAfter() ? props.failure : null)
-  const trouble = () => troubleOf(failure(), slow())
+  const trouble = () => troubleOf(failure(), slowOn() === attempt())
   const retry = () => {
     setRetriedAfter(props.failure ?? null)
-    setSlow(false)
     setTries((n) => n + 1)
     props.onRetry()
   }

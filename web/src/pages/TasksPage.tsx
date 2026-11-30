@@ -38,7 +38,7 @@ export function TasksPage(props: { project: string; projects: string[]; onPick: 
       <PageHead title="任务" meta={summaryOf(shown(), now()) || null}>
         <ProjectPicker value={props.project} choices={props.projects} onPick={props.onPick} />
       </PageHead>
-      <Show when={shown()} fallback={<Reading failure={failure()} onRetry={props.onRetry} />}>
+      <Show when={shown()} fallback={<Reading of={props.project} failure={failure()} onRetry={props.onRetry} />}>
         <TaskBoard>
           <For each={columns()}>
             {(c) => (

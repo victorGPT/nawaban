@@ -43,7 +43,7 @@ export function NotesPage(props: { project: string; projects: string[]; onPick: 
       <Show when={unheard()}>
         <EmptyLine>记下了，编排者不在线，等它下次看</EmptyLine>
       </Show>
-      <Show when={shown()} fallback={<Reading failure={failure()} onRetry={props.onRetry} />}>
+      <Show when={shown()} fallback={<Reading of={props.project} failure={failure()} onRetry={props.onRetry} />}>
         <Show when={shown()!.length} fallback={<EmptyLine>还没有记下的想法</EmptyLine>}>
           <NoteList>
             <For each={shown()!}>{(x) => <NoteItem words={x.words} when={localMonthDayTime(Date.parse(x.at))} done={x.done} task={x.task} taskHref={taskHref} />}</For>

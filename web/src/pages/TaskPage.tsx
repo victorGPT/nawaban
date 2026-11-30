@@ -55,7 +55,7 @@ export function TaskPage(props: { id: string; project: string; changes: number; 
   })
   return (
     <Device label="任务详情" layout="narrow">
-      <Show when={view()} fallback={<Reading failure={failure()} onRetry={props.onRetry} />}>
+      <Show when={view()} fallback={<Reading of={props.id} failure={failure()} onRetry={props.onRetry} />}>
         {(s) => {
           const v = () => s().v
           const f = () => s().v.facts
