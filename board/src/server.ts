@@ -360,13 +360,12 @@ export function site(
   const want = Buffer.from(webToken)
   const viewsChanged = new EventTarget()
   const tellThePage = () => void viewsChanged.dispatchEvent(new Event(CHANGED))
-  const movedThenTell = (group: string) =>
-    kept
-      .moved(group)
-      .then(() => group !== VIEWS && kept.moved(VIEWS))
-      .then(tellThePage)
+  const movedThenTell = () => {
+    kept.moved(VIEWS)
+    tellThePage()
+  }
   const kept = keptReads(dir, (group, changed) => {
-    if (changed) void (group === VIEWS ? tellThePage() : movedThenTell(VIEWS))
+    if (changed) group === VIEWS ? tellThePage() : movedThenTell()
   })
   const pullStateInTheBackground: PullStateOf = (url) => kept.read(PULLS, `pull:${url}`, () => pullStateOf(url), { local: false }).catch(() => null)
   const keptView = async (path: string, query: URLSearchParams) => {
@@ -377,7 +376,7 @@ export function site(
     return new Response(answered.body, { status: answered.status, headers: { 'content-type': 'application/json' } })
   }
   void (async () => {
-    for await (const _ of team.events({})) void movedThenTell(VIEWS)
+    for await (const _ of team.events({})) movedThenTell()
   })().catch((error) => console.error('stopped hearing the board move:', error))
   const asThisPerson = (body: unknown) =>
     team.fetch(new Request(`${urlFor(port)}/messages`, { method: 'POST', headers: { authorization: `Bearer ${boardToken}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }))
@@ -394,7 +393,7 @@ export function site(
     const { pathname, searchParams } = new URL(request.url)
     if (pathname === '/api/board' || pathname.startsWith('/api/board/')) {
       const done = team.fetch(request)
-      return READS.has(request.method) ? done : done.finally(() => void movedThenTell(VIEWS))
+      return READS.has(request.method) ? done : done.finally(() => movedThenTell())
     }
     const isApi = pathname.startsWith(API)
     const isInspector = pathname === INSPECTOR || pathname.startsWith(INSPECTOR + '/')
@@ -408,7 +407,7 @@ export function site(
     const path = pathname.slice(API.length)
     try {
       const answered = await (!READS.has(request.method)
-        ? write(team, dir, asThisPerson, path, searchParams, request).finally(() => void movedThenTell(VIEWS))
+        ? write(team, dir, asThisPerson, path, searchParams, request).finally(() => movedThenTell())
         : path === 'changes'
           ? changes(request.signal, viewsChanged)
           : keptView(path, searchParams))

@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { currentGithubAsk, githubAskIn, githubRepliesOf, HELD_FOR_A_GITHUB_ASK, inGithubFormat, PUSHED_AS } from './github-tasks.ts'
 import { cardFromAGithubAsk } from './github-card.ts'
 import { syncStalledNote } from './github-sync-status.ts'
@@ -196,6 +196,8 @@ function row(m: MessageView, h: History, byId: Map<string, MessageView>, githubR
     live: session ? liveOfLabels(m.labels) : null,
     ruling: ruling ? { at: ruling.at, verdict: String(data(ruling.message, 'nawaban-decision')!.verdict) } : null,
     progress: progress(notes.findLast((r) => !/^\s*(?:(?:coord|impact|lane):|派发 brief：|巡检：)/.test(r.message.text))),
+    thread: m.id,
+    dispatched: dispatch ? { terminal: String(data(dispatch.message, 'nawaban-dispatch')!.terminal), at: dispatch.message.createdAt } : null,
     blocked_by: open.map((id) => (byId.get(id) ? key(byId.get(id)!) : `#${id}`)).sort(),
     waiting: ask?.reason ?? null,
     unclaimed_dispatch: dispatch && dispatch.at > (h.holds.at(-1)?.from ?? 0) ? { terminal: String(data(dispatch.message, 'nawaban-dispatch')!.terminal), at: dispatch.at } : null,
@@ -219,6 +221,30 @@ async function withNeedsOfOtherProjectsSoABlockerReadsItsRealState(team: Team, t
   for (const m of await Promise.all(missing.map((id) => team.thread(id, { limit: 1 }).then((t) => t.message)))) byId.set(m.id, m)
   return byId
 }
+
+const VIEWS_PATH = '/api/nawaban/'
+
+async function webTokenElseNullWhereNoServeHasRun(dir: string): Promise<string | null> {
+  try {
+    return (await readFile(join(dir, 'web-token'), 'utf8')).trim()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+export async function keptByServeElse<T>(dir: string, path: string, readItAllHere: () => Promise<T>): Promise<T> {
+  const token = await webTokenElseNullWhereNoServeHasRun(dir)
+  if (token === null) return readItAllHere()
+  const answered = await fetch(new URL(VIEWS_PATH + path, process.env.BOARD_URL), { headers: { authorization: `Bearer ${token}` } })
+  const said = (await answered.json()) as T & { error?: string }
+  if (!answered.ok) throw new Refused(said.error ?? `看板回了 ${answered.status}`)
+  return said
+}
+
+const boardPath = (project?: string) => (project ? `board?project=${encodeURIComponent(project)}` : 'board')
+export const boardKeptByServe = (team: Team, dir: string, project?: string): Promise<Awaited<ReturnType<typeof boardData>>> =>
+  keptByServeElse(dir, boardPath(project), () => boardData(team, project, dir))
 
 const underAnOpenSpecThePanelTicks = (parent: MessageView | undefined) => !!parent && !closed(parent.task)
 
@@ -322,9 +348,9 @@ export async function json(argv: string[], team: Team, dir: string): Promise<num
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { project: { type: 'string' } } })
     const [what, id] = positionals
     if (what === 'db' && positionals.length === 1) out = { db: await realpath(join(dir, 'local.db')) }
-    else if (what === 'projects' && positionals.length === 1) out = await projectsData(team)
-    else if (what === 'board' && positionals.length === 1) out = await boardData(team, values.project, dir)
-    else if (what === 'task' && id && positionals.length === 2) out = await taskDetail(team, id)
+    else if (what === 'projects' && positionals.length === 1) out = await keptByServeElse(dir, 'projects', () => projectsData(team))
+    else if (what === 'board' && positionals.length === 1) out = await boardKeptByServe(team, dir, values.project)
+    else if (what === 'task' && id && positionals.length === 2) out = await keptByServeElse(dir, `task/${encodeURIComponent(id)}`, () => taskDetail(team, id))
     else throw new Refused('usage: nawaban json projects|db|board [--project <p>]|task <id>|okr [--repo <path>]', 2)
   } catch (error) {
     process.stdout.write(JSON.stringify({ error: (error as Error).message }) + '\n')
