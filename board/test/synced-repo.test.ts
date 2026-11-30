@@ -196,12 +196,46 @@ async function mergeGateFor(body: string) {
   }
 }
 
-describe('同步仓库的合并锁、旧 CLI 的声明、待决', () => {
-  it('板上的合并锁认 Closes #N，在 issue 线程上找声明', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+const declared = (objective: string, krs: object[]) => block('nawaban-impact@1', { objective, krs })
+
+async function placeholderThreadDeclaring(number: number, declaration: string) {
+  const root = await team.post('roubao', {
+    id: `issue-root-${number}`,
+    text: `Issue #${number}\nhttps://github.com/${REPO}/issues/${number}`,
+    labels: { issue: `${REPO}#${number}`, key: `ROUBAO-${number}`, 'title-awaits-github': 'yes' },
+  })
+  await team.sync(root.id, `github:${REPO}:issue:${number}`)
+  await team.reply(root.id, { text: declaration })
+}
+
+describe('板上早先搬来的声明', () => {
+  it('还没拉到的 issue 先挂占位线程，轮询拉到后同一条线程变成票、换上标题，声明还在上面', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+    const kr = { name: '意图准确率', dir: '↑', before: '91', after: '93', basis: '实测' }
+    await placeholderThreadDeclaring(1740, declared('听得懂需求', [kr]))
     world.issues.push(issue(1740))
     await poll()
-    const id = (await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1740' } })).tasks[0]!.message.id
-    await team.reply(id, { text: block('nawaban-impact@1', { objective: '无', krs: [] }) })
+    const { messages } = await team.channel('roubao').messages()
+    const roots = messages.filter((m) => m.labels.issue === `${REPO}#1740`)
+    expect(roots).toHaveLength(1)
+    expect(roots[0]!.labels).toMatchObject({ key: 'ROUBAO-1740' })
+    expect(roots[0]!.labels['title-awaits-github']).toBeUndefined()
+    expect(roots[0]!.text.split('\n')[0]).toBe('issue 1740')
+    expect(roots[0]!.task?.state).toBe('ready')
+    const { replies } = await team.thread(roots[0]!.id)
+    expect(replies.flatMap((r) => r.blocks).filter((b) => b.schema === 'nawaban-impact').map((b) => b.data)).toEqual([{ objective: '听得懂需求', krs: [kr] }])
+  })
+
+  it('永远拉不到的旧 issue 只留占位线程：不进票的列表，OKR 照样读到它的声明', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+    await placeholderThreadDeclaring(5, declared('听得懂需求', [{ name: '意图准确率', dir: '=' }]))
+    expect(await nawaban(checkouts.roubao!, 'list', '--project', 'roubao')).not.toContain('ROUBAO-5')
+    const { declared: read } = await load(team, 'roubao')
+    expect([...read.values()].flat().map((d) => d.ticket).sort()).toEqual(['ROUBAO-1740', 'ROUBAO-5'])
+    expect(githubWrites).toEqual([])
+  })
+})
+
+describe('同步仓库的合并锁、旧 CLI 的声明、待决', () => {
+  it('板上的合并锁认 Closes #N，在 issue 线程上找声明', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
     expect(await mergeGateFor('Closes #1740')).toBeNull()
     expect(await mergeGateFor('Closes #1730')).toContain('ROUBAO-1730')
     expect(await mergeGateFor('Closes #17300')).toContain('没写到项目 roubao 的任何一张票')
@@ -212,7 +246,7 @@ describe('同步仓库的合并锁、旧 CLI 的声明、待决', () => {
     const root = finishedBeforeTheReopenKeptItsIssueButNotItsKey
     const { task } = await team.tasks.create('roubao', { text: '重开过（GitHub 上重开）', labels: { key: 'ROUBAO-1760', 'issue-root': root.id } })
     expect(await mergeGateFor('Closes #1760')).toContain('ROUBAO-1760')
-    const declaration = block('nawaban-impact@1', { objective: '无', krs: [] })
+    const declaration = declared('无', [])
     await team.reply(task.id, { text: declaration })
     expect(await mergeGateFor('Closes #1760')).toBeNull()
   })
@@ -460,6 +494,16 @@ describe('切到板上后 roubao worker 照旧的写法', () => {
     await nawaban(checkouts.roubao!, 'event', 'ROUBAO-1801', 'resolve', '走 A')
     await poll()
     expect((await current()).task?.blocked ?? null).toBeNull()
+  })
+
+  it('升级前 hook 已经记过的影响，GitHub 上同一条评论入站时不再另记一份', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+    world.issues.push(issue(1805))
+    await poll()
+    const id = (await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1805' } })).tasks[0]!.message.id
+    await team.reply(id, { text: declared('无', []) })
+    commentOn(1805, impactSaidOnGithub('O 无'))
+    await poll()
+    expect((await team.thread(id)).replies.filter((r) => !r.deleted).flatMap((r) => r.blocks).filter((b) => b.schema === 'nawaban-impact')).toHaveLength(1)
   })
 
   it('读不懂的影响评论让这一轮结算失败：没核对完就不切换', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
