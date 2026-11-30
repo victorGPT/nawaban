@@ -1,11 +1,16 @@
+import { execFile } from 'node:child_process'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import type { board } from '@vercel/board'
 import { liveOrchestratorInRepository, mainCheckoutRealPathOf, stdoutOrNullOnFailure, workerProfileOf } from './dispatch.ts'
 import { reposReadOnEveryUseSoEditsNeedNoRestart } from './impact.ts'
 import { short } from './orchestrator.ts'
 import { boardData, tasksOf } from './views.ts'
 
+const exec = promisify(execFile)
+const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
 type Team = ReturnType<typeof board>
 type Row = {
   id: string
@@ -30,6 +35,7 @@ const { heldTicketState } = (await import(new URL('../../herdr/mods/nawaban-boar
 
 export const PATROL_EVERY_MS = 5 * 60_000
 const MINUTE_MS = 60_000
+const RETIRING_ONE_REPOSITORY_AT_MOST_MS = 8 * MINUTE_MS
 const STUCK_AFTER_IDLE_MINUTES = 15
 const UNCLAIMED_AFTER_MINUTES = 10
 const HC_WORDS_FOR_SITTING_AT_THE_PROMPT = new Set(['idle', 'done'])
@@ -157,8 +163,29 @@ export async function patrolOnce(team: Team, dir: string, now = Date.now(), log:
   await rememberWhole(dir, after)
 }
 
-export function patrolForever(team: Team, dir: string, log: (line: string) => void) {
+export async function retireDueInEveryRepository(dir: string, boardUrl: string, log: (line: string) => void = () => {}) {
+  const checkouts = Object.values(await reposReadOnEveryUseSoEditsNeedNoRestart(dir))
+  const roots = new Set(await Promise.all(checkouts.map((checkout) => mainCheckoutRealPathOf(checkout))))
+  for (const root of roots) {
+    if (!root) continue
+    const env = { ...process.env, BOARD_URL: boardUrl, NAWABAN_BOARD_DIR: dir }
+    await exec(process.execPath, [CLI, 'retire', '--due', '--yes'], { cwd: root, env, timeout: RETIRING_ONE_REPOSITORY_AT_MOST_MS }).then(
+      ({ stdout }) => stdout.includes('收了') && log(`自动收 ${root}：${stdout.trim()}`),
+      (error) => log(`自动收 ${root} 这一轮没跑完，下一轮再试：${String(error.stderr || error.message).trim()}`),
+    )
+  }
+}
+
+export function patrolForever(team: Team, dir: string, boardUrl: string, log: (line: string) => void) {
   const sweep = () => patrolOnce(team, dir, Date.now(), log).catch((error) => log(`巡检出错：${(error as Error).message}`))
+  let retiring = false
+  const retireUnlessTheLastRoundStillRuns = async () => {
+    if (retiring) return
+    retiring = true
+    await retireDueInEveryRepository(dir, boardUrl, log).catch((error) => log(`自动收出错：${(error as Error).message}`))
+    retiring = false
+  }
   setInterval(sweep, PATROL_EVERY_MS).unref()
+  setInterval(retireUnlessTheLastRoundStillRuns, PATROL_EVERY_MS).unref()
   void sweep()
 }

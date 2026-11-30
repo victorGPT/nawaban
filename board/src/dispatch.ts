@@ -326,6 +326,10 @@ const terminalNameOf = (worker: string) => {
 
 export const ticketKeyed = (name: string) => resolve(name.toUpperCase()).catch(() => null)
 
+export async function ticketOfTheWorktreeNamed(name: string): Promise<MessageView | null> {
+  return (await ticketKeyed(name)) ?? (REDISPATCH_SUFFIX.test(name) ? ticketKeyed(name.replace(REDISPATCH_SUFFIX, '')) : null)
+}
+
 const refElseNull = (root: string, ref: string) => stdoutOrNullOnFailure('git', ['-C', root, 'rev-parse', '--verify', '-q', ref])
 
 async function firstNameFree(root: string, base: string, t: Takeover | null): Promise<string> {

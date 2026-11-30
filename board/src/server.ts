@@ -470,7 +470,7 @@ export async function serve(dir = DIR, port = PORT) {
     }
     pushForever(team, dir, pushed, posterFor, (line) => console.error(line))
   }
-  patrolForever(team, dir, (line) => console.error(line))
+  patrolForever(team, dir, url, (line) => console.error(line))
   const server = await listen(site(team, { dir, webToken: await token(dir, WEB_TOKEN), boardToken: await token(dir), port, tailnet, pullStateOf: pullStateFromGitHub }), port)
   const tailnetPage = tailnet ? ` and https://${tailnet}/ through tailscale serve` : ''
   console.log(`serving the board at ${url} and its page at http://127.0.0.1:${port}/${tailnetPage}, its log in ${dir.replace(homedir(), '~')}`)
