@@ -6,7 +6,7 @@ import { IMPACT_FORMAT, RESULT_FORMAT, whyNotDeclarable } from './impact.ts'
 import { registeredReadings } from './okr.ts'
 import { claimReady } from './dispatch.ts'
 import { boardDirAsConfiguredWhenAsked } from './server.ts'
-import { BODY_FROM_STDIN, bodyFrom, key, live, profile, resolve, resultsOf } from './tasks.ts'
+import { BODY_FROM_STDIN, bodyFrom, key, live, profile, resolve, resultsOf, runVerdictOf } from './tasks.ts'
 import { answer, orRefusal, Refused } from './said.ts'
 import { pushLabelArgs } from './github-push.ts'
 import { githubRepliesOf } from './github-tasks.ts'
@@ -322,7 +322,9 @@ export function event(argv: string[], run: Run, team: Team): Promise<number> {
     }
     const task = await resolve(ref)
     const holderWaitsWithItsClaimSinceOnlyTheClaimMayHoldAClaimedTask = kind === 'wait' && values.as === undefined && live(task)
-    const a: Args = { ...values, kind, body, ...(holderWaitsWithItsClaimSinceOnlyTheClaimMayHoldAClaimedTask ? { as: profile() } : {}) }
+    const signedByTheSessionThatRanItSoMergeKnowsWhoItIs = kind === 'note' && runVerdictOf(body ?? '') !== null
+    if (signedByTheSessionThatRanItSoMergeKnowsWhoItIs && values.as !== undefined) refuse('真跑结论记在跑它的会话名下，不收 --as', 2)
+    const a: Args = { ...values, kind, body, ...(holderWaitsWithItsClaimSinceOnlyTheClaimMayHoldAClaimedTask || signedByTheSessionThatRanItSoMergeKnowsWhoItIs ? { as: profile() } : {}) }
     const why = misuse(kind, a)
     if (why) refuse(why, 2)
     const pushLabel = kind === 'wait' || kind === 'result' ? [] : await pushLabelArgs(boardDirAsConfiguredWhenAsked(), task, kind)

@@ -374,6 +374,18 @@ async function claimEventsOf(task: { id: string; channel: string }): Promise<Cla
   }
 }
 
+const RUN_VERDICT_LINE = /^真跑：(PASS\+NOTES|PASS|FAIL) ([0-9a-f]{7,40})\s*$/i
+const BEFORE_AND_AFTER_EVIDENCE = [/^改前：[ \t]*\S/m, /^改后：[ \t]*\S/m]
+
+export function runVerdictOf(text: string): { verdict: string; sha: string } | null {
+  const [, word, sha] = RUN_VERDICT_LINE.exec(text.split('\n')[0]!) ?? []
+  const verdict = word?.toUpperCase()
+  return verdict && sha && (verdict === 'FAIL' || BEFORE_AND_AFTER_EVIDENCE.every((evidence) => evidence.test(text))) ? { verdict, sha: sha.toLowerCase() } : null
+}
+
+export const everyActorWhoClaimed = async (task: { id: string; channel: string }) =>
+  (await claimEventsOf(task)).flatMap((e) => (e.type === 'task.claimed' && e.actor ? [e.actor] : []))
+
 const claimedBy = (e: ClaimEvent | undefined, as: string) => e?.type === 'task.claimed' && !!e.actor?.endsWith(`+${as}`)
 
 async function lastClaimedAt(task: { id: string; channel: string }, as: string): Promise<number> {
