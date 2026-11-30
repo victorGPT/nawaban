@@ -430,7 +430,7 @@ const NO_WORKER_RULES = '没找到装好的 pstack 的 worker.md，派单第一�
 
 const readFirst = (rules: string) => `Read ${rules} before anything else.`
 
-const KICKOFF_OVERRIDES_WORKER_RULES = 'worker.md 和这份派单冲突时以派单为准：收尾写的 CI、评审、验收检查和末尾的回报行就是 bar，不算另加；评审只挡 worker.md 说的两种（这个 head 上跑挂的、用户会碰到的 bug）；产品怎么表现、对外说什么、上不上生产要决策者定，记到票上再回报受阻，其余能撤回的自己定并记 decision'
+const KICKOFF_OVERRIDES_WORKER_RULES = 'worker.md 和这份派单冲突时以派单为准：收尾写的 CI、评审、验收检查和末尾的回报行就是 bar，不算另加；评审只挡 worker.md 说的两种（这个 head 上跑挂的、用户会碰到的 bug）；产品怎么表现、对外说什么、上不上生产、O 或 KR、权限与密钥、别人的数据、合规、指标口径、超出授权的花费要决策者定，记到票上再回报受阻，其余能撤回的自己定并记 decision'
 
 const REPORT_CHARS_AT_MOST_KEEPING_THE_LATEST = 2000
 const BOOKKEEPING_NOTE = /^\s*(?:(?:coord|impact|lane|triage|retire):|派发|验收检查：|巡检：)/
