@@ -89,7 +89,7 @@ NAWABAN-CLI-SIMPLE。只出设计和拆票，不写代码。仓库 `9445c6f`，�
 | Stop 钩子 | `inbox --project`；两个钩子都 import `cli.py` | `hooks/inbox.sh:12,20`、`hooks/ask-guard.sh:13` |
 | Herdr 面板 | `json projects`、`json db`、`json board`、`json okr`。面板对两套 CLI 发同一组参数，另一台机器固定走旧 CLI | `herdr/mods/nawaban-board/main.js:83-99,266,284,292,372` |
 | 网页 | 浏览器不调 CLI，走 `/api/nawaban/*`。服务端给 GitHub 记账的仓库记已决时调 `cli.py event … --kind resolve --by user` | `web/src/main.tsx:62`、`board/src/server.ts:341`、`board/src/github.ts:9` |
-| 板 CLI 自己 | 进程内直接调上游的 `reply`、`tasks block`、`tasks claim`、`tasks release`、`tasks complete`、`tasks renew`，不经顶层分发，改名不影响它们。只有派单替 worker 认领时起子进程跑顶层的 `tasks claim --as` | `board/src/events.ts:92,93`、`board/src/tasks.ts:16,185-289`、`board/src/dispatch.ts:269` |
+| 板 CLI 自己 | 进程内直接调上游的 `reply`、`tasks block`、`tasks claim`、`tasks release`、`tasks complete`、`tasks renew`，不经顶层分发，改名不影响它们。只有 `claim --ready` 起子进程跑顶层的 `tasks claim --as` | `board/src/events.ts:92,93`、`board/src/tasks.ts:16,185-289`、`board/src/dispatch.ts:269` |
 | 旧 CLI 调板 CLI | retire-guard 跑 `cli.ts list --json`，不带 `--project`，要全部项目 | `nawaban/cli.py:1492` |
 | 打印给 agent 照着敲的提示 | 网页已答、收件箱、影响声明的提示里写着 `event … --kind`、`create … --body`、`label`、`page` | `board/src/page.ts:108,114`、`board/src/orchestrator.ts:190`、`board/src/impact.ts:94` |
 | 派单 brief | `show`、`claim`、`event`、`close`、`merge` 的全路径写法 | `board/src/dispatch.ts:210,221` |
@@ -244,7 +244,7 @@ nawaban：记票、事件、待决和读数的看板
 | `list --frontier` | `list --ready` |
 | `create … --body <文本>` | `create … <文本>` |
 | `claim`、`claim --release` | 不变 |
-| `tasks claim --as <别的会话>`（派单替 worker 认领） | `board tasks claim --as …`，只有 `dispatch.ts:269` 调 |
+| `tasks claim --as <别的会话>`（`claim --ready` 自己认领） | `board tasks claim --as …`，只有 `dispatch.ts:269` 调 |
 | `tasks renew`、`tasks release` | `hook renew`、`claim --release` |
 | `event <票> --kind <类> --body <文本>` | `event <票> <类> <文本>` |
 | `event … --kind decision --question --verdict --rejected` | 删这三个 flag，正文照决策记录的格式写 |
