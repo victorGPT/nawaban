@@ -45,13 +45,22 @@ The built files are not committed: the install builds them (`pnpm --dir web inst
 
 ### Who may call it
 
-The board token stays in the process. `/api/nawaban/*` answers only:
+The board token stays in the process, and `/api/board` still takes only it. Since NAWABAN-WEB-KEY-KEEP (12-01) the page, `/api/nawaban/*` (with `/changes`) and the inspector at `/board` need no key on this machine or in the tailnet. This is the decision-maker's loosening of what this ADR had rejected, in their words: 「C 本机或 Tailscale 完全不要钥匙 要选这个」.
+
+They answer only:
 
 - a request whose `Host` is `127.0.0.1:<port>` or `localhost:<port>` (421 otherwise, against DNS rebinding), with no `X-Forwarded-*`, `Forwarded` or `X-Real-IP` header (421);
-- carrying `Authorization: Bearer <web token>`, a second secret in `<board dir>/web-token` written the way `token` is (401 without it);
-- and for a write, an `Origin` equal to the page's own (403 otherwise).
+- or one `tailscale serve` sent for the host named in `<board dir>/tailnet`: `Host` and `X-Forwarded-Host` both that host, `X-Forwarded-Proto` https, `X-Forwarded-For` one tailnet address, no `Forwarded` or `X-Real-IP`, and no `Tailscale-Funnel-Request` (421 otherwise, so funnel is refused);
+- for `/api/nawaban/*` and `/board`, with no `Sec-Fetch-Site` or one that is `same-origin` or `none` (403 otherwise): the key used to stop another site's page from sending a `GET` here, and this still does;
+- and for a write, an `Origin` equal to the page's own. A missing `Origin`, `null`, or the machine's other name gets 403, so a program that writes must claim the page's origin.
 
-`nawaban web` opens `http://127.0.0.1:<port>/#k=<web token>`; the page moves the token into `sessionStorage` and drops the fragment with `history.replaceState`, so it never reaches a server log or another tab. Rejected: no token at all (any local process or page that gets past the `Host` check reads the board), the board's own token in the page (it can do everything, not just what the page does), a cookie (CSRF to guard as well, for one local user).
+The built page carries `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot frame it and steer a click onto an answer.
+
+What it costs: `Origin`, `Host` and the forwarding headers are the caller's own words, so any program on this machine, agents included, and any device in the decision-maker's tailnet that reaches this machine can read and write the board through these routes. An answer written on the page does not prove that the decision-maker pressed it. It is still not recorded as a decision: the orchestrator checks it first. No identity is added.
+
+`serve` still writes `<board dir>/web-token`: the CLI reads the kept views from `serve` only where that file is (NAWABAN-BOARD-STALL-2), and `install.sh` waits for it. The page no longer reads or keeps a key, `nawaban web` and `nawaban web --tailnet` print the address alone, and an old address with `#k=` opens as if it had none.
+
+Until 12-01 the API also took `Authorization: Bearer <web token>`, which `nawaban web` put in the page's fragment, and the page kept it in `sessionStorage` for the tab. Still rejected: the board's own token in the page (it can do everything, not just what the page does) and a cookie (CSRF to guard as well, for one local user). Remembering the key in the browser was option A of the same card, and not chosen.
 
 ### Writes (for NAWABAN-WEB-04)
 

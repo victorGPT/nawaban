@@ -15,17 +15,15 @@ export const TABS = ['decide', 'tasks', 'okr', 'notes'] as const
 export type Tab = (typeof TABS)[number]
 export type Route = { tab: Tab; task: string | null }
 
-const TOKEN_PART = 'k='
+const KEY_PART_OF_AN_OLD_ADDRESS = 'k='
 const TASK_PART = 'task-'
 const OPENING_TAB: Tab = 'decide'
 
-export function routeOf(hash: string) {
-  const parts = hash.replace(/^#/, '').split('&').filter(Boolean)
-  const token = parts.find((p) => p.startsWith(TOKEN_PART))?.slice(TOKEN_PART.length) || null
-  const where = parts.find((p) => !p.startsWith(TOKEN_PART)) ?? ''
+export function routeOf(hash: string): Route {
+  const where = hash.replace(/^#/, '').split('&').find((p) => p && !p.startsWith(KEY_PART_OF_AN_OLD_ADDRESS)) ?? ''
   const task = where.startsWith(TASK_PART) ? decodeOrNull(where.slice(TASK_PART.length)) : null
   const tab: Tab = task ? 'tasks' : ((TABS as readonly string[]).includes(where) ? (where as Tab) : OPENING_TAB)
-  return { route: { tab, task } as Route, token, hashWithoutToken: where ? '#' + where : '' }
+  return { tab, task }
 }
 
 const decodeOrNull = (s: string) => {

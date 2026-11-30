@@ -10,19 +10,20 @@ const boardOf = (...tasks: BoardTask[]): Board => ({ columns: [{ key: 'open', ta
 const working = (id: string, over: Partial<BoardTask> = {}) => task(id, { status: 'in_progress', session: 'w', claimed_at: NOW - 600, ...over })
 
 describe('routeOf', () => {
-  it('takes the token out and keeps the route beside it', () => {
-    expect(routeOf('#k=abc')).toEqual({ route: { tab: 'decide', task: null }, token: 'abc', hashWithoutToken: '' })
-    expect(routeOf('#okr&k=abc')).toEqual({ route: { tab: 'okr', task: null }, token: 'abc', hashWithoutToken: '#okr' })
+  it('opens an address kept from when it carried a key', () => {
+    expect(routeOf('#k=abc')).toEqual({ tab: 'decide', task: null })
+    expect(routeOf('#okr&k=abc')).toEqual({ tab: 'okr', task: null })
+    expect(routeOf('#k=abc&okr')).toEqual({ tab: 'okr', task: null })
   })
   it('opens a task by its key, even one with # or spaces', () => {
-    expect(routeOf(taskHref('#389')).route).toEqual({ tab: 'tasks', task: '#389' })
-    expect(routeOf(taskHref('NAWABAN-WEB-06')).route).toEqual({ tab: 'tasks', task: 'NAWABAN-WEB-06' })
+    expect(routeOf(taskHref('#389'))).toEqual({ tab: 'tasks', task: '#389' })
+    expect(routeOf(taskHref('NAWABAN-WEB-06'))).toEqual({ tab: 'tasks', task: 'NAWABAN-WEB-06' })
   })
   it('opens on 待决, and falls back to it on anything it does not know', () => {
-    expect(routeOf('').route.tab).toBe('decide')
-    expect(routeOf('#nope').route.tab).toBe('decide')
-    expect(routeOf('#task-%E0').route).toEqual({ tab: 'decide', task: null })
-    expect(routeOf('#notes').route.tab).toBe('notes')
+    expect(routeOf('').tab).toBe('decide')
+    expect(routeOf('#nope').tab).toBe('decide')
+    expect(routeOf('#task-%E0')).toEqual({ tab: 'decide', task: null })
+    expect(routeOf('#notes').tab).toBe('notes')
   })
 })
 

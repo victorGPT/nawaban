@@ -170,10 +170,10 @@ describe('网页答 GitHub 来的待决', () => {
     const row = (await boardData(team, 'roubao')).columns.flatMap((c) => c.tasks as { id: string; pending?: { ask: string | null; brief: string } }[]).find((t) => t.id === 'ROUBAO-1780')!
     expect(row.pending?.brief).toBe('直达 X 上不上？')
     expect(row.pending?.ask).toBeTruthy()
-    const handler = site(team, { dir, webToken: 'web', boardToken: 'board-secret', port: 4999, dist: dir })
+    const handler = site(team, { dir, boardToken: 'board-secret', port: 4999, dist: dir })
     const answered = await handler(new Request('http://127.0.0.1:4999/api/nawaban/answer/ROUBAO-1780?project=roubao', {
       method: 'POST',
-      headers: { host: '127.0.0.1:4999', authorization: 'Bearer web', origin: 'http://127.0.0.1:4999', 'content-type': 'application/json' },
+      headers: { host: '127.0.0.1:4999', origin: 'http://127.0.0.1:4999', 'content-type': 'application/json' },
       body: JSON.stringify({ ask: row.pending!.ask, words: '先不上' }),
     }))
     expect(answered.status, await answered.clone().text()).toBe(201)
@@ -185,9 +185,9 @@ describe('网页答 GitHub 来的待决', () => {
 describe('网页的决策卡和答复轮次', () => {
   const fullAsk = (what: string) => [`待决：决策事项：${what}`, '关联 KR：O1 肉包 MVP', '背景：分享面板要加渠道', '备选方案：', '- A：上｜多一个域名风险｜双向门', '- B：不上｜少一个渠道｜双向门', '建议：B，风险小'].join('\n')
   const answerOn = async (key: string, ask: string, words: string) =>
-    site(team, { dir, webToken: 'web', boardToken: 'board-secret', port: 4999, dist: dir })(new Request(`http://127.0.0.1:4999/api/nawaban/answer/${key}?project=roubao`, {
+    site(team, { dir, boardToken: 'board-secret', port: 4999, dist: dir })(new Request(`http://127.0.0.1:4999/api/nawaban/answer/${key}?project=roubao`, {
       method: 'POST',
-      headers: { host: '127.0.0.1:4999', authorization: 'Bearer web', origin: 'http://127.0.0.1:4999', 'content-type': 'application/json' },
+      headers: { host: '127.0.0.1:4999', origin: 'http://127.0.0.1:4999', 'content-type': 'application/json' },
       body: JSON.stringify({ ask, words }),
     }))
   const pendingOf = async (key: string) =>

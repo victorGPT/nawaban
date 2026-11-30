@@ -108,7 +108,7 @@ it('answers json, status and retire from one read of the kept board, however man
   const kept = board({ backend: local({ memory: true }), authenticate: verifier('t', 'victor'), url })
   await registerSchemas(kept)
   for (let n = 0; n < OPEN_TICKETS; n++) await kept.tasks.create('proj', { text: `第 ${n} 张`, labels: { key: `K-${n}` } })
-  handler = site(kept, { dir, webToken: 'web-secret', boardToken: 't', port })
+  handler = site(kept, { dir, boardToken: 't', port })
   const bin = join(dir, 'bin')
   await mkdir(bin)
   await writeFile(join(bin, 'hc'), '#!/bin/sh\necho \'{"terminals":[]}\'\n')

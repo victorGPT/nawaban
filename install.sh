@@ -124,4 +124,4 @@ case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) echo "把 $bin_dir 加进 PATH（如 echo 'export PATH=\"$bin_dir:\$PATH\"' >> ~/.zshrc），nawaban 命令才找得到。" ;;
 esac
-echo "下一步：nawaban web 打开网页；在你的项目里开一个新的 Claude Code 会话，输入 /nawaban:orchestrator 声明编排者。"
+echo "下一步：在浏览器打开 http://127.0.0.1:${port}/；在你的项目里开一个新的 Claude Code 会话，输入 /nawaban:orchestrator 声明编排者。"

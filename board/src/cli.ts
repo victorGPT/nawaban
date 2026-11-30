@@ -234,8 +234,8 @@ const COMMANDS: Record<string, Command> = {
   web: {
     group: '少用',
     usage: 'web',
-    about: '在浏览器打开网页版；--tailnet 打印外网地址',
-    flags: [['--tailnet', '打印外网地址，不开浏览器']],
+    about: '打印网页版的地址；--tailnet 打印外网地址',
+    flags: [['--tailnet', '打印外网地址']],
     run: (rest) => (rest[0] === '--tailnet' ? webOverTailnet() : web()),
   },
   serve: {
