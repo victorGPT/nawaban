@@ -5,9 +5,11 @@ import { basename, dirname, join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { board, type MessageView } from '@vercel/board'
 import { accountElseNull } from './github-account.ts'
-import { mainCheckoutRealPathOf, msOf, REDISPATCH_SUFFIX, removedWorktreeOf, stdoutOrNullOnFailure, terminalOf, workerProfileOf, type Terminal } from './dispatch.ts'
+import { mainCheckoutRealPathOf, msOf, REDISPATCH_SUFFIX, removedWorktreeOf, stdoutOrNullOnFailure, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf, type Terminal } from './dispatch.ts'
 import { all, everyReplyOf, key, live, profile, resolve, state } from './tasks.ts'
 import { answer, EXIT, Refused, type Said } from './said.ts'
+import { typedInTheBoxOf } from './input-box.ts'
+import { gaveUpOn, owedIn, rememberOwed, type Owed } from './owed.ts'
 import { boardDirAsConfiguredWhenAsked } from './server.ts'
 import { boardKeptByServe, EVENTS_THAT_END_A_CLAIM } from './views.ts'
 
@@ -15,9 +17,6 @@ const exec = promisify(execFile)
 const AGENT_PROGRAMS = ['claude', 'codex', 'agy']
 const BRIEF_DISPATCH_STARTS_A_WORKER_WITH = /^(?:\/pstack:poteto-mode )?(?:Read .+ before anything else\.\n)?任务：([^\s（]+)/
 const SITTING_AT_THE_PROMPT = ['done', 'idle']
-const PROMPT_LINE = /^[\s│]*[❯›](?:\s(.*))?$/
-const RULE_LINE = /^\s*[─━╌]{3,}/
-const PLACEHOLDERS_AN_AGENT_DRAWS_IN_AN_EMPTY_BOX = ['Ask Codex to do anything']
 const CLOSE_CONFIRM_TRIES = 30
 const CLOSE_CONFIRM_PAUSE_MS = 500
 const RETRY_PAUSES_MS = [1_000, 2_000, 4_000, 8_000, 16_000]
@@ -25,12 +24,16 @@ const LONGEST_RETRY_PAUSE_MS = 30_000
 const ONE_BOARD_REQUEST_AT_MOST_MS = 20_000
 const ALL_BOARD_REQUESTS_PAST_THE_WAIT_AT_MOST_MS = 5 * 60_000
 const ONE_COMMAND_AT_MOST_MS = 60_000
+const EVERY_PROCESS_LISTED_AT_MOST_BYTES = 16 * 1024 * 1024
+const A_CLOSED_WINDOWS_PROCESSES_END_WITHIN_MS = 15_000
+const CLOSED_FOR_GOOD = ['completed', 'canceled']
 
-type Window = Terminal & { parent?: string | null; records?: Record<string, { state?: string }> | null }
+type Window = Terminal & { pid?: number; parent?: string | null; records?: Record<string, { state?: string }> | null }
 type Open = { task: MessageView; dispatch: { terminal: string; at: string } | null }
-type Surroundings = { root: string; windows: Window[]; open: Open[] }
+type Surroundings = { root: string; windows: Window[]; open: Open[]; discardDraft: boolean }
 type Reason = { why: string; mayPass: boolean }
-type Verdict = { window: Window; kept: Reason | null; worktree: string | null; ticketsSettled: boolean }
+type Standing = 'notAWorker' | 'holdsTickets' | 'settled'
+type Verdict = { window: Window; kept: Reason | null; worktree: string | null; standing: Standing }
 
 const lasting = (why: string): Reason => ({ why, mayPass: false })
 const passing = (why: string): Reason => ({ why, mayPass: true })
@@ -54,9 +57,9 @@ async function openTickets(): Promise<Open[]> {
   return open.map((task) => ({ task, dispatch: dispatched.get(task.id) ?? null }))
 }
 
-async function surroundings(root: string): Promise<Surroundings> {
+async function surroundings(root: string, discardDraft = false): Promise<Surroundings> {
   const [windows, open] = await Promise.all([liveWindows(), openTickets()])
-  return { root, windows, open }
+  return { root, windows, open, discardDraft }
 }
 
 const agentStartedBy = (argv: string[] = []) => {
@@ -74,37 +77,54 @@ async function worktreeOf(w: Window, root: string): Promise<{ worktree: string |
   return top && (await realpath(top)) !== root ? { worktree: await realpath(top) } : null
 }
 
-function upToAFooterSetOffByABlankLine(below: string[]): string[] {
-  const lastText = below.findLastIndex((l) => l.trim())
-  const footerStarts = below.slice(0, lastText + 1).findLastIndex((l) => !l.trim()) + 1
-  return footerStarts > 0 ? below.slice(0, footerStarts) : below.slice(0, lastText + 1)
+async function draftElseNull(address: string, discardDraft: boolean): Promise<Reason | null> {
+  const box = await typedInTheBoxOf(address)
+  if (!box.seen) return passing('看不到输入框，认不出有没有草稿')
+  if (!box.text || discardDraft) return null
+  return lasting(`输入框里有字：${box.text.split('\n')[0]!.slice(0, 40)}（确认不要了：nawaban retire ${address} --yes --discard-draft）`)
 }
 
-async function draftElseNull(address: string): Promise<Reason | null> {
-  const screen = await stdoutOrNullOnFailure('hc', ['read', address])
-  const lines = screen?.split('\n') ?? []
-  const at = lines.findLastIndex((l) => PROMPT_LINE.test(l))
-  if (at < 0) return passing('看不到输入框，认不出有没有草稿')
-  const first = PROMPT_LINE.exec(lines[at]!)![1] ?? ''
-  const below = lines.slice(at + 1)
-  const boxEnds = below.findIndex((l) => RULE_LINE.test(l))
-  const inTheBox = boxEnds < 0 ? upToAFooterSetOffByABlankLine(below) : below.slice(0, boxEnds)
-  const typed = [first, ...inTheBox].join('\n').replaceAll('│', '').trim()
-  return typed && !PLACEHOLDERS_AN_AGENT_DRAWS_IN_AN_EMPTY_BOX.includes(typed) ? lasting(`输入框里有字：${typed.split('\n')[0]!.slice(0, 40)}`) : null
+type InMergedPullRequest = 'yes' | 'no' | 'unread'
+
+async function inAMergedPullRequest(worktree: string, root: string): Promise<InMergedPullRequest> {
+  const branch = (await git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD'))?.trim()
+  const head = (await git(worktree, 'rev-parse', 'HEAD'))?.trim()
+  if (!branch || !head) return 'unread'
+  for (const pushedTo of branch !== 'HEAD' ? new Set([branch, branch.replace(REDISPATCH_SUFFIX, '')]) : []) {
+    const merged = await headOfTheMergedPullRequestFrom(root, pushedTo)
+    if (merged === UNREAD) return 'unread'
+    if (merged && (merged === head || (await failureElseNull('git', ['-C', worktree, 'merge-base', '--is-ancestor', 'HEAD', merged])) === null)) return 'yes'
+  }
+  return 'no'
+}
+
+async function notMergedElseNull(worktree: string, root: string): Promise<Reason | null> {
+  const ahead = await git(worktree, 'log', 'HEAD', '--not', 'origin/main', '--format=%h')
+  if (ahead === null) return passing('读不到提交合没合进 main')
+  if (!ahead.trim()) return null
+  const merged = await inAMergedPullRequest(worktree, root)
+  return merged === 'yes' ? null : merged === 'unread' ? passing('读不到它的 PR 合没合') : lasting('PR 没合')
+}
+
+async function processInsideElseNull(worktree: string): Promise<Reason | null> {
+  const listed = await exec('lsof', ['-a', '-d', 'cwd', '-Fpn'], { timeout: ONE_COMMAND_AT_MOST_MS, maxBuffer: EVERY_PROCESS_LISTED_AT_MOST_BYTES }).then((r) => r.stdout, (error) => (error.killed ? null : (error.stdout as string)))
+  if (!listed) return passing('读不到有没有进程在里面')
+  let pid = ''
+  for (const line of listed.split('\n')) {
+    if (line.startsWith('p')) pid = line.slice(1)
+    else if (line.startsWith('n') && `${line.slice(1)}/`.startsWith(`${worktree}/`)) return passing(`里面有进程在跑：pid ${pid}`)
+  }
+  return null
 }
 
 async function notPushedElseNull(worktree: string, root: string): Promise<Reason | null> {
   const ahead = await git(worktree, 'log', 'HEAD', '--not', '--remotes', '--format=%h')
   if (ahead === null) return passing('读不到提交有没有推')
   if (!ahead.trim()) return null
-  const branch = (await git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD'))?.trim()
-  const head = (await git(worktree, 'rev-parse', 'HEAD'))?.trim()
   const unpushed = `有没推的提交：${ahead.trim().split('\n').join(' ')}`
-  for (const pushedTo of branch && branch !== 'HEAD' ? new Set([branch, branch.replace(REDISPATCH_SUFFIX, '')]) : []) {
-    const merged = await headOfTheMergedPullRequestFrom(root, pushedTo)
-    if (merged === UNREAD) return passing(`${unpushed}，读不到它的 PR 合没合`)
-    if (merged && (merged === head || (await failureElseNull('git', ['-C', worktree, 'merge-base', '--is-ancestor', 'HEAD', merged])) === null)) return null
-  }
+  const merged = await inAMergedPullRequest(worktree, root)
+  if (merged === 'yes') return null
+  if (merged === 'unread') return passing(`${unpushed}，读不到它的 PR 合没合`)
   return lasting(unpushed)
 }
 
@@ -175,7 +195,7 @@ async function verdictOn(named: string, s: Surroundings): Promise<Verdict> {
   const full = (await terminalOf(named)) as Window | null
   const address = full?.address ?? named
   const window: Window = { ...(s.windows.find((x) => x.address === address) ?? { address }), ...full }
-  const keep = (kept: string | Reason, worktree: string | null = null, ticketsSettled = false): Verdict => ({ window, kept: typeof kept === 'string' ? lasting(kept) : kept, worktree, ticketsSettled })
+  const keep = (kept: string | Reason, worktree: string | null = null, standing: Standing = 'notAWorker'): Verdict => ({ window, kept: typeof kept === 'string' ? lasting(kept) : kept, worktree, standing })
   if (!full && s.windows.some((x) => x.address === address || x.name === named)) return keep(passing('hc 读不到它'))
   if (!full || window.state !== 'live') return keep('不是在跑的终端')
   if (window.labels?.role === 'orchestrator') return keep('编排者')
@@ -186,8 +206,8 @@ async function verdictOn(named: string, s: Surroundings): Promise<Verdict> {
   const { worktree } = place
   if (!briefedTicketOf(window) && !inTheWorktreeDispatchNamedAfterIt(window, s.root)) return keep('不是 worker：不是 dispatch 起的', worktree)
   const unsettled = await ticketNotSettledElseNull(window, s.open)
-  if (unsettled) return keep(unsettled, worktree)
-  const settled = (kept: Reason) => keep(kept, worktree, true)
+  if (unsettled) return keep(unsettled, worktree, 'holdsTickets')
+  const settled = (kept: Reason) => keep(kept, worktree, 'settled')
   const status = window.status?.state
   if (status === 'working') return settled(passing('在跑'))
   if (!status) return settled(passing('没报状态'))
@@ -202,14 +222,34 @@ async function verdictOn(named: string, s: Surroundings): Promise<Verdict> {
     const undisposable = await worktreeNotDisposableElseNull(worktree, s.root)
     if (undisposable) return settled(undisposable)
   }
-  const draft = await draftElseNull(address)
-  return draft ? settled(draft) : { window, kept: null, worktree, ticketsSettled: true }
+  const draft = await draftElseNull(address, s.discardDraft)
+  return draft ? settled(draft) : { window, kept: null, worktree, standing: 'settled' }
+}
+
+async function namesOfItsTicket(v: Verdict): Promise<string[]> {
+  const branch = v.worktree && existsSync(v.worktree) ? (await git(v.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'))?.trim().replace(/^wt\//, '') : null
+  return [...new Set([branch, briefedTicketOf(v.window), v.window.name].filter((ref): ref is string => !!ref && ref !== 'HEAD'))]
 }
 
 async function ticketItsReasonGoesOn(v: Verdict): Promise<MessageView | null> {
-  const branch = v.worktree && existsSync(v.worktree) ? (await git(v.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'))?.trim().replace(/^wt\//, '').toUpperCase() : null
-  for (const ref of [branch, briefedTicketOf(v.window), v.window.name?.toUpperCase()]) {
-    const task = ref && ref !== 'HEAD' ? await resolve(ref).catch(() => null) : null
+  for (const name of await namesOfItsTicket(v)) {
+    const task = await ticketOfTheWorktreeNamed(name)
+    if (task) return task
+  }
+  return null
+}
+
+type Tickets = () => Promise<Map<string, MessageView>>
+
+function everyTicketReadAtMostOnce(): Tickets {
+  let read: ReturnType<Tickets> | undefined
+  return () => (read ??= all({ state: 'all' }).then((tasks) => new Map(tasks.flatMap((t) => [[t.id, t], [key(t).toUpperCase(), t]] as const))))
+}
+
+async function itsTicket(v: Verdict, tickets: Tickets): Promise<MessageView | null> {
+  const byName = await tickets()
+  for (const name of await namesOfItsTicket(v)) {
+    const task = byName.get(name.toUpperCase()) ?? byName.get(name.replace(REDISPATCH_SUFFIX, '').toUpperCase())
     if (task) return task
   }
   return null
@@ -240,6 +280,8 @@ async function worktreeLeftElseNull(worktree: string, root: string): Promise<Rea
   const left = (r: Reason): Reason => ({ ...r, why: `窗口已关，worktree ${worktree} ${r.why}` })
   const changed = await worktreeNotDisposableElseNull(worktree, root)
   if (changed) return left({ ...changed, why: `留着：${changed.why}` })
+  const process = await processInsideElseNull(worktree)
+  if (process) return left({ ...process, why: `留着：${process.why}` })
   const unremoved = await failureElseNull('git', ['-C', root, 'worktree', 'remove', worktree])
   return unremoved && existsSync(worktree) ? left(passing(`没删成：${unremoved}`)) : null
 }
@@ -255,12 +297,14 @@ async function worktreeLeftOnceRetriedElseNull(worktree: string, root: string, u
 
 async function closeThenRemoveElseWhyNot(v: Verdict, root: string, until: number): Promise<Reason | null> {
   const { address } = v.window
+  const now = (await terminalOf(address)) as Window | null
+  if (!now || now.pid !== v.window.pid) return passing('核过之后终端里换了进程')
   const unkilled = await failureElseNull('hc', ['kill', address])
   const stillOpen = unkilled && (await terminalOf(address))?.state !== 'finished'
   if (stillOpen) return passing(`hc kill 失败：${unkilled}`)
   if (!(await confirmedClosed(address, until))) return lasting('发了 hc kill，窗口没确认关上')
   if (!v.worktree) return null
-  const left = await worktreeLeftOnceRetriedElseNull(v.worktree, root, until)
+  const left = await worktreeLeftOnceRetriedElseNull(v.worktree, root, Math.max(until, Date.now() + A_CLOSED_WINDOWS_PROCESSES_END_WITHIN_MS))
   return left && lasting(left.why)
 }
 
@@ -276,10 +320,10 @@ function everyBoardRequestEndsBy(until: number) {
   }) as typeof fetch
 }
 
-type Round = { addresses: string[]; root: string; yes: boolean; lastTry: boolean; until: number }
+type Round = { addresses: string[]; root: string; yes: boolean; discardDraft: boolean; lastTry: boolean; until: number }
 
-async function verdictsOf({ addresses, root }: Round): Promise<Verdict[]> {
-  const s = await surroundings(root)
+async function verdictsOf({ addresses, root, discardDraft }: Round): Promise<Verdict[]> {
+  const s = await surroundings(root, discardDraft)
   const verdicts: Verdict[] = []
   for (const a of addresses) verdicts.push(await verdictOn(a, s))
   return verdicts
@@ -288,7 +332,7 @@ async function verdictsOf({ addresses, root }: Round): Promise<Verdict[]> {
 async function actedOn(v: Verdict, r: Round): Promise<Verdict | null> {
   if (v.kept) return v.kept.mayPass && !r.lastTry ? null : v
   if (!r.yes) return v
-  const kept = await retireOneElseWhyNot(v, r.root, r.until)
+  const kept = await retireOneElseWhyNot(v, r)
   if (!kept) return v
   if (kept.mayPass && !r.lastTry) return null
   throw new Refused(`${v.window.address} ${kept.why}。后面的没动`, EXIT.refused, '查清再跑 nawaban retire')
@@ -310,12 +354,13 @@ async function roundElseNullToRetry(r: Round): Promise<{ done: Verdict[]; again:
   return { done, again }
 }
 
-async function retriedUntil(until: number, all: string[], root: string, yes: boolean): Promise<Verdict[]> {
+async function retriedUntil(all: string[], r: Pick<Round, 'root' | 'yes' | 'discardDraft' | 'until'>): Promise<Verdict[]> {
+  const { until } = r
   const done: Verdict[] = []
   let addresses = all
   for (let tries = 0; addresses.length; tries++) {
     const lastTry = Date.now() >= until
-    const round = await roundElseNullToRetry({ addresses, root, yes, lastTry, until })
+    const round = await roundElseNullToRetry({ ...r, addresses, lastTry })
     if (round) {
       done.push(...round.done)
       addresses = round.again
@@ -325,32 +370,128 @@ async function retriedUntil(until: number, all: string[], root: string, yes: boo
   return done
 }
 
+async function retireOneElseWhyNot(before: Verdict, r: Pick<Round, 'root' | 'discardDraft' | 'until'>): Promise<Reason | null> {
+  const { address } = before.window
+  const v = await surroundings(r.root, r.discardDraft).then((s) => verdictOn(address, s), (error: Error) => ({ ...before, kept: passing(`看板读不到：${error.message}`) }))
+  if (v.kept) return { ...v.kept, why: `没收：刚变成${v.kept.why}` }
+  const task = await ticketItsReasonGoesOn(v)
+  const kept = await closeThenRemoveElseWhyNot(v, r.root, r.until)
+  const retrying = kept?.mayPass && Date.now() < r.until
+  if (!retrying) await noteOnce(task, kept ? `retire: 没收 ${address} — ${kept.why}` : `retire: 收了 ${address}，${v.worktree ? 'worktree 已删' : 'worktree 早已不在'}`)
+  return kept
+}
+
+async function dispatchedWorktreesNobodySitsIn(root: string, windows: Window[]): Promise<string[]> {
+  const listed = await git(root, 'worktree', 'list', '--porcelain', '-z')
+  const paths = (listed ?? '').split('\0').flatMap((f) => (f.startsWith('worktree ') ? [f.slice('worktree '.length)] : []))
+  const empty: string[] = []
+  for (const listedPath of paths) {
+    if (!existsSync(listedPath)) continue
+    const path = await realpath(listedPath)
+    if (dirname(path) !== dirname(root) || !basename(path).startsWith(`${basename(root)}-`)) continue
+    const sits = await Promise.all(windows.map((w) => sitsIn(w, path)))
+    if (!sits.includes(true)) empty.push(path)
+  }
+  return empty
+}
+
+const closedForGood = (task: MessageView) => CLOSED_FOR_GOOD.includes(task.task?.state ?? '')
+
+async function windowlessVerdictElseNullWhileItsTicketIsOpen(path: string, root: string, tickets: Tickets): Promise<Verdict | null> {
+  const v: Verdict = { window: { address: path, name: basename(path).slice(basename(root).length + 1) }, kept: null, worktree: path, standing: 'settled' }
+  const task = await itsTicket(v, tickets)
+  if (task && !closedForGood(task)) return null
+  const kept = task ? ((await worktreeNotDisposableElseNull(path, root)) ?? (await notMergedElseNull(path, root)) ?? (await processInsideElseNull(path))) : lasting('认不出它的票，核不了关没关')
+  return { ...v, kept }
+}
+
+async function removedWindowlessElseWhyNot(v: Verdict, root: string): Promise<Reason | null> {
+  const stillNobody = (await dispatchedWorktreesNobodySitsIn(root, await liveWindows())).includes(v.worktree!)
+  if (!stillNobody) return passing('刚有终端进去')
+  const left = await worktreeLeftElseNull(v.worktree!, root)
+  if (!left) await noteOnce(await ticketItsReasonGoesOn(v), `retire: 删了没窗口的 worktree ${v.worktree}`)
+  return left
+}
+
+async function windowlessVerdicts(paths: string[], root: string, yes: boolean, tickets = everyTicketReadAtMostOnce()): Promise<Verdict[]> {
+  const verdicts: Verdict[] = []
+  for (const path of paths) {
+    const v = await windowlessVerdictElseNullWhileItsTicketIsOpen(path, root, tickets)
+    if (v) verdicts.push(yes && !v.kept ? { ...v, kept: await removedWindowlessElseWhyNot(v, root) } : v)
+  }
+  return verdicts
+}
+
+async function dueElseNull(v: Verdict, root: string, tickets: Tickets): Promise<Verdict | null> {
+  if (v.standing === 'notAWorker') return null
+  const task = await itsTicket(v, tickets)
+  if (!task || !closedForGood(task)) return null
+  return v.kept || !v.worktree ? v : { ...v, kept: await notMergedElseNull(v.worktree, root) }
+}
+
+async function dueVerdicts(windows: Window[], s: Surroundings, yes: boolean, tickets: Tickets): Promise<Verdict[]> {
+  const verdicts: Verdict[] = []
+  for (const w of windows) {
+    const v = await dueElseNull(await verdictOn(w.address, s), s.root, tickets)
+    if (v) verdicts.push(yes && !v.kept ? { ...v, kept: await retireOneElseWhyNot(v, { root: s.root, discardDraft: false, until: Date.now() }) } : v)
+  }
+  return verdicts
+}
+
+async function owedAfter(v: Verdict, before: Owed | undefined): Promise<Owed> {
+  const { why, mayPass } = v.kept!
+  const sameReason = before?.reason === why
+  if (!sameReason && !mayPass) await noteOnce(await ticketItsReasonGoesOn(v), `retire: 没收 ${v.window.address} — ${why}`)
+  return { at: v.window.address, name: v.window.name ?? null, reason: why, since: before?.since ?? Date.now(), tries: sameReason ? before.tries + 1 : 1 }
+}
+
+async function retireDue(root: string, yes: boolean): Promise<Said> {
+  const dir = boardDirAsConfiguredWhenAsked()
+  const before = new Map((await owedIn(dir, root)).items.map((o) => [o.at, o]))
+  const windows = await liveWindows()
+  const inWorktrees = windows.filter((w) => w.cwd?.startsWith(`${root}-`))
+  const paths = await dispatchedWorktreesNobodySitsIn(root, windows)
+  const gaveUp = (at: string) => gaveUpOn(before.get(at))
+  const tried = inWorktrees.filter((w) => !gaveUp(w.address))
+  const s: Surroundings | null = tried.length ? { root, windows, open: await openTickets(), discardDraft: false } : null
+  const tickets = everyTicketReadAtMostOnce()
+  const verdicts = [...(s ? await dueVerdicts(tried, s, yes, tickets) : []), ...(await windowlessVerdicts(paths.filter((p) => !gaveUp(p)), root, yes, tickets))]
+  const owed = [...inWorktrees.map((w) => w.address), ...paths].filter(gaveUp).map((at) => before.get(at)!)
+  for (const v of verdicts) if (v.kept) owed.push(await owedAfter(v, before.get(v.window.address)))
+  if (yes) await rememberOwed(dir, root, owed)
+  const gone = verdicts.filter((v) => !v.kept)
+  return { shown: [...(gone.length ? [`${yes ? '收了' : '将收'} ${gone.length} 个：`, ...gone.map(lineOf)] : []), ...(owed.length ? [`该收没收 ${owed.length} 个：`, ...owed.map((o) => `  ${o.at} ${o.name ?? '-'}：${o.reason}`)] : [])].join('\n'), json: { retired: gone.map((v) => v.window.address), owed } }
+}
+
+const asListed = (v: Verdict) => (v.kept ? { terminal: v.window.address, reason: v.kept.why } : { terminal: v.window.address, worktree: v.worktree })
+
 export function retire(argv: string[]): Promise<number> {
   return answer(argv, async (): Promise<Said> => {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { yes: { type: 'boolean' }, wait: { type: 'string', default: '0s' }, json: { type: 'boolean' } } })
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { yes: { type: 'boolean' }, wait: { type: 'string', default: '0s' }, due: { type: 'boolean' }, 'discard-draft': { type: 'boolean' }, json: { type: 'boolean' } } })
+    const discardDraft = !!values['discard-draft']
+    const yes = !!values.yes
+    if (discardDraft && !positionals.length) throw new Refused('--discard-draft 要点名终端：nawaban retire <终端> --yes --discard-draft', EXIT.misused)
+    if (values.due && positionals.length) throw new Refused('--due 自己找该收的，不点名', EXIT.misused)
     const until = Date.now() + msOf(values.wait)
     everyBoardRequestEndsBy(until)
     const root = await mainCheckoutRealPathOf(process.cwd())
     if (!root) throw new Refused('retire 要在 worker 所属的那个 git 仓库里跑')
+    if (values.due) return retireDue(root, yes)
     const addresses = positionals.length ? positionals : (await liveWindows()).map((w) => w.address)
-    const verdicts = await retriedUntil(until, addresses, root, !!values.yes)
+    const verdicts = await retriedUntil(addresses, { root, yes, discardDraft, until })
+    const windowless = positionals.length ? [] : await windowlessVerdicts(await dispatchedWorktreesNobodySitsIn(root, await liveWindows()), root, yes)
     const leaving = verdicts.filter((v) => !v.kept)
     const kept = verdicts.filter((v) => v.kept)
-    const table = [`${values.yes ? '收了' : '将收'} ${leaving.length} 个${leaving.length ? '：' : ''}`, ...leaving.map(lineOf), `不收 ${kept.length} 个${kept.length ? '：' : ''}`, ...kept.map(lineOf)]
-    const listed = { retire: leaving.map((v) => ({ terminal: v.window.address, worktree: v.worktree })), kept: kept.map((v) => ({ terminal: v.window.address, reason: v.kept!.why })) }
-    if (!values.yes) return { shown: [...table, leaving.length ? '要收加 --yes' : ''].filter(Boolean).join('\n'), json: listed }
-    for (const v of kept.filter((k) => k.ticketsSettled || positionals.length)) await noteOnce(await ticketItsReasonGoesOn(v), `retire: 没收 ${v.window.address} — ${v.kept!.why}`)
+    const table = [
+      `${yes ? '收了' : '将收'} ${leaving.length} 个${leaving.length ? '：' : ''}`,
+      ...leaving.map(lineOf),
+      `不收 ${kept.length} 个${kept.length ? '：' : ''}`,
+      ...kept.map(lineOf),
+      ...(windowless.length ? [`没窗口的 worktree ${windowless.length} 个：`, ...windowless.map((v) => (v.kept ? lineOf(v) : `  ${v.worktree}：${yes ? '删了' : '将删'}`))] : []),
+    ]
+    const listed = { retire: leaving.map(asListed), kept: kept.map(asListed), worktrees: windowless.map(asListed) }
+    if (!yes) return { shown: [...table, leaving.length || windowless.some((v) => !v.kept) ? '要收加 --yes' : ''].filter(Boolean).join('\n'), json: listed }
+    for (const v of kept.filter((k) => k.standing === 'settled' || positionals.length)) await noteOnce(await ticketItsReasonGoesOn(v), `retire: 没收 ${v.window.address} — ${v.kept!.why}`)
     return { shown: table.join('\n'), json: listed }
   })
-}
-
-async function retireOneElseWhyNot(before: Verdict, root: string, until: number): Promise<Reason | null> {
-  const { address } = before.window
-  const v = await surroundings(root).then((s) => verdictOn(address, s), (error: Error) => ({ ...before, kept: passing(`看板读不到：${error.message}`) }))
-  if (v.kept) return { ...v.kept, why: `没收：刚变成${v.kept.why}` }
-  const task = await ticketItsReasonGoesOn(v)
-  const kept = await closeThenRemoveElseWhyNot(v, root, until)
-  const retrying = kept?.mayPass && Date.now() < until
-  if (!retrying) await noteOnce(task, kept ? `retire: 没收 ${address} — ${kept.why}` : `retire: 收了 ${address}，${v.worktree ? 'worktree 已删' : 'worktree 早已不在'}`)
-  return kept
 }

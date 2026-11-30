@@ -10,6 +10,7 @@ import { block, board } from '@vercel/board'
 import { local } from '@vercel/board/backend-local'
 import { registerSchemas } from '../src/schemas.ts'
 import { listen, verifier } from '../src/server.ts'
+import { retireDueInEveryRepository } from '../src/patrol.ts'
 
 const exec = promisify(execFile)
 const CLI = join(import.meta.dirname, '../src/cli.ts')
@@ -31,8 +32,13 @@ const fileOf = (a) => path.join(dir, a + '.json')
 const read = (a) => JSON.parse(fs.readFileSync(fileOf(a), 'utf8'))
 fs.appendFileSync(process.env.HC_LOG, process.argv.slice(2).join(' ') + '\\n')
 if (verb === 'ls') console.log(JSON.stringify({ terminals: fs.readdirSync(dir).map((f) => read(f.slice(0, -5))).filter((t) => t.state === 'live').map(({ address, cwd, state, name, parent }) => ({ address, cwd, state, name, parent })) }))
-else if (verb === 'get') console.log(JSON.stringify(read(address)))
+else if (verb === 'get') {
+  const t = read(address)
+  console.log(JSON.stringify(t))
+  if (t.pidAfterTheLook && fs.readFileSync(process.env.HC_LOG, 'utf8').split('get ' + address + ' --json\\n').length > 4) fs.writeFileSync(fileOf(address), JSON.stringify({ ...t, pid: t.pidAfterTheLook }))
+}
 else if (verb === 'read') console.log(read(address).screen)
+else if (verb === 'attach') process.stdout.write(read(process.argv[4]).paint ?? '')
 else if (verb === 'kill') {
   const t = read(address)
   fs.appendFileSync(process.env.HC_LOG, 'worktree at kill: ' + fs.existsSync(t.cwd) + '\\n')
@@ -43,6 +49,7 @@ else if (verb === 'kill') {
   if (process.env.HC_KILL_DIRTIES === address) fs.writeFileSync(path.join(t.cwd, 'late.txt'), 'x')
 }
 `
+const LSOF_STAND_IN = '#!/bin/sh\nprintf "p1\\nfcwd\\nn/\\n"\n[ -z "$LSOF_INSIDE" ] || printf "p4242\\nfcwd\\nn%s/sub\\n" "$LSOF_INSIDE"\n'
 const GH_STAND_IN_ANSWERING_THE_MERGED_HEAD = '#!/bin/sh\n[ "$1 $2" = "pr list" ] && case "$4" in ${GH_MERGED_BRANCH:-*}) printf %s "$GH_MERGED_HEAD" ;; esac\nexit 0\n'
 
 const git = (cwd: string, ...args: string[]) => exec('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args])
@@ -53,7 +60,7 @@ beforeAll(async () => {
   team = board({ backend: local({ memory: true }), authenticate: verifier(SECRET, 'victor'), url })
   await registerSchemas(team)
   tmp = await realpath(await mkdtemp(join(tmpdir(), 'nawaban-retire-')))
-  for (const [name, script] of [['hc', HC_STAND_IN_KEEPING_EACH_TERMINAL_IN_A_FILE], ['gh', GH_STAND_IN_ANSWERING_THE_MERGED_HEAD]] as const) {
+  for (const [name, script] of [['hc', HC_STAND_IN_KEEPING_EACH_TERMINAL_IN_A_FILE], ['gh', GH_STAND_IN_ANSWERING_THE_MERGED_HEAD], ['lsof', LSOF_STAND_IN]] as const) {
     await writeFile(join(tmp, name), script)
     await chmod(join(tmp, name), 0o755)
   }
@@ -316,3 +323,144 @@ it('waits no longer than it was told for all the windows together, not that long
   expect(waited).toBeGreaterThanOrEqual(4_000)
   expect(waited).toBeLessThan(10_000)
 })
+
+const paintOf = (name: string) => readFile(join(import.meta.dirname, 'fixtures/input-box', name + '.paint'), 'utf8')
+const boxHolding = (words: string) => ({ screen: '────\n❯ ' + words + '\n────\n  opus' })
+
+it('retires a worker whose box holds only a suggestion, and leaves one with the same words typed or with no styles to go by', async () => {
+  const words = '给 dispatch.ts:433 的派单文本另开一张票'
+  const suggestion = (await paintOf('suggestion')).replace('\x1b[2m看 README', '\x1b[2m' + words)
+  await worker('t70', 'ghost', { ...boxHolding(words), paint: suggestion })
+  await worker('t71', 'typed', { ...boxHolding(words), paint: (await paintOf('typed')).replace('等我想一下再说', words) })
+  await worker('t72', 'no-styles', boxHolding(words))
+  const r = await retire(['--yes'])
+  expect(killed(r.hc)).toEqual(['t70'])
+  for (const a of ['t71', 't72']) expect(reasonFor(r.stdout, a)).toContain('--discard-draft')
+})
+
+it('closes a window with typed words when told to let them go by name, and only by name', async () => {
+  await worker('t73', 'let-go', boxHolding('等我想一下'))
+  expect((await retire(['--yes', '--discard-draft'])).code).toBe(2)
+  expect(killed((await retire(['t73', '--yes', '--discard-draft'])).hc)).toEqual(['t73'])
+})
+
+it('never kills a terminal whose program is no longer the one it looked at', async () => {
+  await worker('t74', 'other-pid', { pid: 1, pidAfterTheLook: 2 })
+  const r = await retire(['t74', '--yes'])
+  expect([r.code, killed(r.hc)]).toEqual([1, []])
+})
+
+const due = async (extra: Record<string, string> = {}) => retire(['--due', '--yes'], extra)
+const owedFor = (out: string, at: string) => (out.split('该收没收')[1] ?? '').split('\n').find((l) => l.trim().startsWith(at)) ?? ''
+const status = (args = ['--project', 'repo'], cwd = repo) =>
+  exec('node', [CLI, 'status', ...args], { cwd, env: { ...process.env, PATH: tmp + ':' + process.env.PATH, BOARD_URL: url, BOARD_TOKEN: SECRET, NAWABAN_BOARD_DIR: join(tmp, 'board'), HC_TERMINALS: terminals, HC_LOG: log } })
+
+it('closes by itself only what its ticket says is over: closed, merged, clean and idle', async () => {
+  const over = await worker('t80', 'due-over')
+  await closed('DUE-OVER', 't80')
+  const noTicket = await worker('t81', 'due-noticket')
+  const unmerged = await worker('t82', 'due-unmerged')
+  await closed('DUE-UNMERGED', 't82')
+  await git(unmerged, 'commit', '-q', '--allow-empty', '-m', 'work')
+  await git(unmerged, 'push', '-q', 'origin', 'HEAD')
+  const r = await due()
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(killed(r.hc)).toEqual(['t80'])
+  expect([over, noTicket, unmerged].map((p) => existsSync(p))).toEqual([false, true, true])
+  expect(owedFor(r.stdout, 't82')).toContain('PR 没合')
+  expect(owedFor(r.stdout, 't81')).toBe('')
+})
+
+it('leaves one with work uncommitted, unpushed, a ticket held, or a run going, and status says which and for how long', async () => {
+  const dirty = await worker('t83', 'due-dirty')
+  await writeFile(join(dirty, 'a.txt'), 'x')
+  const ahead = await worker('t84', 'due-ahead')
+  await git(ahead, 'commit', '-q', '--allow-empty', '-m', 'mine')
+  await worker('t85', 'due-holds')
+  await worker('t86', 'due-runs', { status: { state: 'working' } })
+  for (const [k, t] of [['DUE-DIRTY', 't83'], ['DUE-AHEAD', 't84'], ['DUE-HOLDS', 't85'], ['DUE-RUNS', 't86']] as const) await closed(k, t)
+  await claimAs(await newTask('DUE-OTHER'), profileOf('t85'))
+  const r = await due()
+  expect(killed(r.hc)).toEqual([])
+  const { stdout } = await status()
+  for (const [a, why] of [['t83', '没提交'], ['t84', '没推'], ['t85', '还持 DUE-OTHER'], ['t86', '在跑']] as const) expect(stdout).toMatch(new RegExp('^- ' + a + ' .*等了 0 分钟：.*' + why, 'm'))
+  expect((await status([], tmp)).stdout).toMatch(/^- t83 .*没提交/m)
+  await rm(join(dirty, 'a.txt'))
+  const later = await due()
+  expect(killed(later.hc)).toEqual(['t83'])
+  expect(owedFor(later.stdout, 't83')).toBe('')
+}, 60_000)
+
+it('stops trying by itself after as many tries on one reason as it is allowed, still listing it', async () => {
+  const cwd = await worker('t87', 'due-cap')
+  await writeFile(join(cwd, 'a.txt'), 'x')
+  await closed('DUE-CAP', 't87')
+  await due()
+  const path = join(tmp, 'board', 'retire-owed.json')
+  const owed = JSON.parse(await readFile(path, 'utf8'))
+  for (const o of owed[repo].items) if (o.at === 't87') o.tries = 100
+  await writeFile(path, JSON.stringify(owed))
+  await rm(join(cwd, 'a.txt'))
+  const r = await due()
+  expect(killed(r.hc)).toEqual([])
+  expect((await status()).stdout).toMatch(/^- t87 .*试满 100 次不再自动试/m)
+}, 60_000)
+
+it('removes a worktree whose window is gone once its ticket is closed, its pull request merged and nothing in it would be lost', async () => {
+  const gone = await worktreeOf('wl-gone')
+  await closed('WL-GONE', 't990')
+  await git(gone, 'commit', '-q', '--allow-empty', '-m', 'squashed')
+  const head = (await git(gone, 'rev-parse', 'HEAD')).stdout.trim()
+  const open = await worktreeOf('wl-open')
+  await ticketOf('WL-OPEN', 't991')
+  const unknown = await worktreeOf('wl-unknown')
+  const dirty = await worktreeOf('wl-dirty')
+  await closed('WL-DIRTY', 't992')
+  await writeFile(join(dirty, 'a.txt'), 'x')
+  const unmerged = await worktreeOf('wl-unmerged')
+  await closed('WL-UNMERGED', 't993')
+  await git(unmerged, 'commit', '-q', '--allow-empty', '-m', 'work')
+  await git(unmerged, 'push', '-q', 'origin', 'HEAD')
+  const busy = await worktreeOf('wl-busy')
+  await closed('WL-BUSY', 't994')
+  const r = await due({ GH_MERGED_HEAD: head, GH_MERGED_BRANCH: 'wt/wl-gone', LSOF_INSIDE: busy })
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect([gone, open, unknown, dirty, unmerged, busy].map((p) => existsSync(p))).toEqual([false, true, true, true, true, true])
+  for (const [p, why] of [[unknown, '认不出它的票'], [dirty, '没提交'], [unmerged, 'PR 没合'], [busy, 'pid 4242']] as const) expect(owedFor(r.stdout, p)).toContain(why)
+  expect(owedFor(r.stdout, open)).toBe('')
+  expect((await retire()).stdout).toContain(busy + '：将删')
+}, 60_000)
+
+async function asServeRunsIt(boardUrl: string) {
+  const dir = join(tmp, 'board-of-serve')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'repos.json'), JSON.stringify({ repo }))
+  const before = { ...process.env }
+  const said: string[] = []
+  Object.assign(process.env, { PATH: tmp + ':' + process.env.PATH, BOARD_URL: 'http://127.0.0.1:1/api/board', BOARD_TOKEN: SECRET, HC_TERMINALS: terminals, HC_LOG: log, GH_MERGED_HEAD: '' })
+  delete process.env.NAWABAN_BOARD_PORT
+  await retireDueInEveryRepository(dir, boardUrl, (line) => said.push(line))
+  for (const name of Object.keys(process.env)) if (!(name in before)) delete process.env[name]
+  Object.assign(process.env, before)
+  return said.join('\n')
+}
+
+it('is run by serve on its own board for every repository, saying what it closed, and leaves the next round to try again when the board is down', async () => {
+  const cwd = await worker('t88', 'due-serve')
+  await closed('DUE-SERVE', 't88')
+  expect(await asServeRunsIt('http://127.0.0.1:1/api/board')).toContain('下一轮再试')
+  expect(existsSync(cwd)).toBe(true)
+  expect(await asServeRunsIt(url)).toContain('t88')
+  expect(existsSync(cwd)).toBe(false)
+}, 60_000)
+
+it('reads the tickets once however many worktrees have no window', async () => {
+  let asked = 0
+  const counting = await listen((request) => (asked++, team.fetch(request)), 0)
+  const boardUrl = { BOARD_URL: 'http://127.0.0.1:' + (counting.address() as AddressInfo).port + '/api/board' }
+  for (let n = 0; n < 12; n++) await worktreeOf(`many-${n}`)
+  const r = await retire([], boardUrl)
+  counting.close()
+  expect(r.stdout).toContain('认不出它的票')
+  expect(asked).toBeLessThan(12)
+}, 60_000)

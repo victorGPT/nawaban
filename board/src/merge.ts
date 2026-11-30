@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { block, board, type MessageView } from '@vercel/board'
 import { parse as parseYaml } from 'yaml'
-import { checksOf, envReachingThisBoardWithoutToken, finishAfterOwnScript, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, ownMergeScriptOf, REDISPATCH_SUFFIX, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, ticketKeyed, workerProfileOf } from './dispatch.ts'
+import { checksOf, envReachingThisBoardWithoutToken, finishAfterOwnScript, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, ownMergeScriptOf, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf } from './dispatch.ts'
 import { githubTokenOf } from './github-account.ts'
 import { mergeGate, projectOf, tasksThePullRequestNames } from './impact.ts'
 import { checkName, checkPassed, checkPending, checkSucceeded, type Check } from './pulls.ts'
@@ -393,10 +393,6 @@ async function refusedWhereTheRepositoryHasItsOwnMergeScript(pr: PullRequest, ta
   if (stale) return { kind: 'refused', why: `git fetch origin main 失败，核不了仓库有没有自己的合并脚本：${stale}` }
   const script = await ownMergeScriptOf(process.cwd())
   return script ? { kind: 'refused', why: `这个仓库用 ${script} 合并，nawaban merge 不跑它的闸`, next: `跑 ${script} ${pr.number}，合完 ${finishAfterOwnScript(task.labels.key ?? task.id)}` } : null
-}
-
-async function ticketOfTheWorktreeNamed(name: string): Promise<MessageView | null> {
-  return (await ticketKeyed(name)) ?? (REDISPATCH_SUFFIX.test(name) ? ticketKeyed(name.replace(REDISPATCH_SUFFIX, '')) : null)
 }
 
 async function outcomeOf(r: Run): Promise<Outcome> {
