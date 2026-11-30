@@ -800,6 +800,7 @@ it('carries on a local branch whose worktree is gone on that branch, keeping com
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect([await headOf(worktree), await branchOf(worktree)]).toEqual([tip, branch])
   expect(r.hc).not.toContain('旧工作树')
+  expect(r.hc).not.toContain('先 git merge')
 })
 
 it('carries on a local branch from origin when origin is ahead of it', async () => {
@@ -809,6 +810,16 @@ it('carries on a local branch from origin when origin is ahead of it', async () 
   const ahead = (await git(repo, 'rev-parse', `origin/${branch}`)).stdout.trim()
   await dispatchAgain('TK-BEHIND')
   expect([await headOf(worktree), await branchOf(worktree)]).toEqual([ahead, branch])
+})
+
+it('tells the worker to merge origin first when it and the local branch both moved on', async () => {
+  const { worktree, tip, branch } = await dispatchedOnceWithWork('TK-FORK')
+  await git(worktree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--amend', '--allow-empty', '-m', 'local only')
+  const local = await headOf(worktree)
+  const r = await dispatchAgain('TK-FORK')
+  expect(await headOf(`${worktree}_r2`)).toBe(local)
+  expect(local).not.toBe(tip)
+  expect(r.hc).toContain(`先 git merge origin/${branch}`)
 })
 
 it('carries on a branch only origin has, with its open pull request', async () => {

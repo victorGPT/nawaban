@@ -338,7 +338,7 @@ async function firstNameFree(root: string, base: string, t: Takeover | null): Pr
 }
 
 type PullRequestOfBranch = { number: string; state: string; head: string }
-type Takeover = { branch: string; start: string; published: string | null; pr: PullRequestOfBranch | null; standsAt: string | null }
+type Takeover = { branch: string; start: string; published: string | null; pr: PullRequestOfBranch | null; standsAt: string | null; forkedFrom: string | null }
 type Before = { takeover: Takeover | null; lines: string[]; alive: string | null }
 
 async function pullRequestFrom(root: string, branches: string[]): Promise<PullRequestOfBranch | null> {
@@ -364,8 +364,10 @@ async function takeoverOf(root: string, branches: string[]): Promise<Takeover | 
   if (!published && !local) return null
   const origin = published && `origin/${published}`
   if (published) await stdoutOrNullOnFailure('git', ['-C', root, 'fetch', '-q', 'origin', `+refs/heads/${published}:refs/remotes/origin/${published}`])
-  const originIsAhead = !!origin && (!local || (await stdoutOrNullOnFailure('git', ['-C', root, 'merge-base', '--is-ancestor', branch, origin])) !== null)
-  return { branch: local ? branch : published!, start: originIsAhead ? origin : branch, published, pr: await pullRequestFrom(root, published ? [published] : branches), standsAt: await worktreeStandingOn(root, branch) }
+  const isIn = async (ancestor: string, of: string) => (await stdoutOrNullOnFailure('git', ['-C', root, 'merge-base', '--is-ancestor', ancestor, of])) !== null
+  const originIsAhead = !!origin && (!local || (await isIn(branch, origin)))
+  const forkedFrom = origin && !originIsAhead && !(await isIn(origin, branch)) ? origin : null
+  return { branch: local ? branch : published!, start: originIsAhead ? origin : branch, published, pr: await pullRequestFrom(root, published ? [published] : branches), standsAt: await worktreeStandingOn(root, branch), forkedFrom }
 }
 
 async function worktreeFor(root: string, name: string, t: Takeover | null): Promise<Worktree> {
@@ -404,7 +406,7 @@ const mergeLineOf = (ref: string, ownScript: string | null) =>
     : MERGE_LINE
 
 const freshWorktreeLine = (wt: Worktree, t: Takeover | null, merge: string) =>
-  `worktree：${wt.path}（分支 ${wt.branch}，${t ? `从 ${t.start} 接着原票的提交，推用 git push origin HEAD:${t.published ?? wt.branch}，${t.pr?.state === 'OPEN' ? `接着用 PR #${t.pr.number}，不另开` : '没有开着的 PR，自己开'}` : '已从 origin/main 拉好'}；只在这里改，只在 ${wt.branch} 上提交${t ? '' : '和开 PR'}，不另开分支）。${merge}`
+  `worktree：${wt.path}（分支 ${wt.branch}，${t ? `从 ${t.start} 接着原票的提交，${t.forkedFrom ? `它和 ${t.forkedFrom} 分叉了，先 git merge ${t.forkedFrom}，` : ''}推用 git push origin HEAD:${t.published ?? wt.branch}，${t.pr?.state === 'OPEN' ? `接着用 PR #${t.pr.number}，不另开` : '没有开着的 PR，自己开'}` : '已从 origin/main 拉好'}；只在这里改，只在 ${wt.branch} 上提交${t ? '' : '和开 PR'}，不另开分支）。${merge}`
 
 const reusedWorktreeLine = (wt: Pick<Worktree, 'path' | 'branch'>, merge: string) =>
   `worktree：接着用 ${wt.path}，先 git fetch origin main && git switch -c ${wt.branch} origin/main，只在这个分支上改、提交和开 PR，不另开分支。${merge}`
