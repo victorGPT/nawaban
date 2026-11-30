@@ -291,7 +291,7 @@ async function pluginHoldElsePull(did: string[]): Promise<Outcome | null> {
   const incoming = await stdoutOrNullOnFailure('git', ['-C', plugin, 'diff', '--name-only', 'HEAD', 'origin/main'])
   if (incoming === null) return { kind: 'mergedButUnfinished', left: '读不到插件要拉进来的改动' }
   if (incoming.split('\n').some((path) => path === SCHEMA_FILE || path.includes('migrat'))) {
-    return { kind: 'mergedButUnfinished', left: '插件要拉进来的改动里有 schema，要决策者点头再 pull；pull 之后重跑 merge 收尾' }
+    return { kind: 'mergedButUnfinished', left: '插件要拉进来的改动里有 schema，先 nawaban backup 再 pull，不用问；pull 之后重跑 merge 收尾' }
   }
   const failed = await failureElseNull('git', ['-C', plugin, 'merge', '-q', '--ff-only', 'origin/main'])
   if (failed) return { kind: 'mergedButUnfinished', left: `插件 pull 失败：${failed}` }
