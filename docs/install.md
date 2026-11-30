@@ -40,7 +40,7 @@ Add `nawaban() { node ~/nawaban/board/src/cli.ts "$@"; }` to the shell profile o
 
 ## Plugin install
 
-The checkout is a Claude Code, Codex and Antigravity plugin. Codex runs its hooks only after you trust each one in `/hooks`.
+The checkout is a Claude Code and Codex plugin. Codex runs its hooks only after you trust each one in `/hooks`.
 
 - **Claude Code:** `claude plugin marketplace add /path/to/nawaban`, then `claude plugin install nawaban@nawaban`. Start a new session after a pull. To develop nawaban, use a separate clone ([release](release.md)).
 - **From GitHub:** `claude plugin marketplace add victorGPT/nawaban`, then `claude plugin install nawaban@nawaban`. To update, run `claude plugin marketplace update nawaban && claude plugin update nawaban@nawaban`.
@@ -55,14 +55,6 @@ The checkout is a Claude Code, Codex and Antigravity plugin. Codex runs its hook
   enabled = true
   ```
 
-- **Antigravity:** run these after each pull. The copy breaks pnpm's links, so the board CLI fails with `Cannot find package 'zod'` until you reinstall.
-
-  ```sh
-  agy plugin install /path/to/nawaban
-  rm -rf ~/.gemini/config/plugins/nawaban/board/node_modules
-  pnpm --dir ~/.gemini/config/plugins/nawaban/board install --frozen-lockfile
-  ```
-
 ### Codex sandbox
 
 Without these settings the CLI fails with `the board didn't answer: fetch failed`, and `claim` exits 1 with `EPERM` on its lease file. Add to `~/.codex/config.toml`:
@@ -74,14 +66,6 @@ writable_roots = ["/Users/<you>/.config/board"]
 ```
 
 `install.sh` adds this table when the config has none. If a table exists, it prints the two lines to add.
-
-### Antigravity permissions
-
-Add this to `~/.gemini/antigravity-cli/settings.json`, or `agy -p` denies each board command:
-
-```json
-{ "permissions": { "allow": ["command(node)"] } }
-```
 
 ## Run from a checkout
 
@@ -95,7 +79,7 @@ All projects share the board in `NAWABAN_BOARD_DIR` (default `~/.nawaban/board/`
 
 ## Session identity
 
-Writes take the identity from `CODEX_THREAD_ID`, then `ANTIGRAVITY_CONVERSATION_ID`, then `CLAUDE_CODE_SESSION_ID`, then `NAWABAN_OWNER`, then the OS user. Outside these agents, set `NAWABAN_OWNER` to a stable name.
+Writes take the identity from `CODEX_THREAD_ID`, then `CLAUDE_CODE_SESSION_ID`, then `NAWABAN_OWNER`, then the OS user. Outside these agents, set `NAWABAN_OWNER` to a stable name.
 
 ## Herdr panel
 

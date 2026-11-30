@@ -25,13 +25,12 @@ const PARSE_ARGS_MISTAKES = ['ERR_PARSE_ARGS_UNKNOWN_OPTION', 'ERR_PARSE_ARGS_IN
 const CLOSED_STATES = ['completed', 'canceled', 'failed']
 const ENV_NAMING_THIS_BOARD_AND_CODEX_CONFIG_NOT_THE_BOARD_TOKEN = ['NAWABAN_BOARD_DIR', 'NAWABAN_BOARD_PORT', 'BOARD_URL', 'CODEX_HOME']
 const CLAUDE_MODEL_WHEN_NONE_IS_NAMED = 'opus'
-const ENV_LEAVING_THE_INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES = { claude: ['CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false'], codex: [], agy: [] }
+const ENV_LEAVING_THE_INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES = { claude: ['CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false'], codex: [] }
 const WORKER_TITLE_TASK_CHARS = 24
 const CONVENTIONAL_PREFIX = /^\s*[a-z]+(?:\(([^)]*)\))?!?:\s*/i
 const WORKER_ARGV = {
   claude: (model: string | undefined, brief: string, title?: string) => ['claude', ...(title ? ['-n', title] : []), '--model', model ?? CLAUDE_MODEL_WHEN_NONE_IS_NAMED, `/pstack:poteto-mode ${brief}`],
   codex: (model: string | undefined, brief: string) => ['codex', ...(model ? ['-m', model] : []), brief],
-  agy: (model: string | undefined, brief: string) => ['agy', ...(model ? ['--model', model] : []), '-i', brief],
 }
 
 const DUTY_THEN_TASK = ' | '
@@ -52,7 +51,7 @@ const sessionNameOf = (argv: string[] = []) => {
   return at < 0 ? null : (argv[at + 1] ?? null)
 }
 
-const PROFILE_PREFIX_OF_AGENT = { claude: 'cc', codex: 'cx', agy: 'agy' } as const
+const PROFILE_PREFIX_OF_AGENT = { claude: 'cc', codex: 'cx' } as const
 const CLAIM_LEASE = '1h'
 const LANE_NOTE = /^\s*lane:\s*(\S.*?)\s*$/
 const BRIEF_NOTE = '派发 brief：'

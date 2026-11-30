@@ -8,12 +8,11 @@ import { askGuard } from './ask-guard.ts'
 import { claimRegistering, event } from './events.ts'
 import { pointAt, UPSTREAM_VERBS } from './hint.ts'
 import { ghAccountGuard, guard } from './guard.ts'
-import { importOld } from './import.ts'
 import { merge } from './merge.ts'
 import { jsonOkr, okr, okrStat } from './okr.ts'
 import { status } from './orchestrator.ts'
 import { retire } from './retire.ts'
-import { boardDirAsConfiguredWhenAsked, DIR, PORT, serve, urlFor, web, webOverTailnet } from './server.ts'
+import { DIR, PORT, serve, urlFor, web, webOverTailnet } from './server.ts'
 import { share } from './github-push.ts'
 import { backup } from './backup.ts'
 import { githubIssuesHeldBy, progress } from './progress.ts'
@@ -206,7 +205,7 @@ const COMMANDS: Record<string, Command> = {
       ['--accept <文本>', '怎样算做完；只给不带票的，必填，带票的写在票正文'],
       ['--check <命令>', '只放 CI 覆盖不到的东西（端到端探针、对真环境的只读核查），代码票不放 vitest；可多次；记到票上，merge 前用看板的 tasks run 跑，全过才合'],
       ['--name <名>', 'worker 名；不带票时必填，什么都不记'],
-      ['--agent claude|codex|agy', '默认 claude'],
+      ['--agent claude|codex', '默认 claude'],
       ['--model <模型>', 'claude 默认 opus'],
       ['--to <终端>', '续用这个终端里在跑的 worker，只在它有搬不动的未提交改动或在跑的进程时用：它空着就叫它现在领，否则做完手上那张自己领'],
       ['--json', '输出 JSON'],
@@ -248,17 +247,6 @@ const COMMANDS: Record<string, Command> = {
       await serve()
       return 0
     },
-  },
-  import: {
-    group: '本机服务',
-    usage: 'import',
-    about: '从旧 nawaban.db 导入',
-    flags: [
-      ['--from <旧 nawaban.db>', '必填'],
-      ['--project <项目>', '至少一个，可重复'],
-      ['--repos <repos.md>', '项目到仓库路径的对照'],
-    ],
-    run: (rest) => importOld(rest, board().as(null), boardDirAsConfiguredWhenAsked()),
   },
   hook: {
     group: '本机服务',

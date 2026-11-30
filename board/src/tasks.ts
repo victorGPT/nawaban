@@ -26,13 +26,12 @@ const cliWhoseClaimsTheRenewHookFinds = (argv: string[]) => createApp({ appName:
 
 const boardKeepsProfileNamesLowercase = (name: string) => name.toLowerCase()
 
-export const sessionProfile = (agent: 'cx' | 'agy' | 'cc', session: string) =>
+export const sessionProfile = (agent: 'cx' | 'cc', session: string) =>
   boardKeepsProfileNamesLowercase(`${agent}-${session.slice(0, SESSION_PREFIX_LENGTH)}`)
 
 export function profile(): string {
-  const { CODEX_THREAD_ID: codexThread, ANTIGRAVITY_CONVERSATION_ID: antigravity, CLAUDE_CODE_SESSION_ID: claudeCode, NAWABAN_OWNER: owner = '' } = process.env
+  const { CODEX_THREAD_ID: codexThread, CLAUDE_CODE_SESSION_ID: claudeCode, NAWABAN_OWNER: owner = '' } = process.env
   if (codexThread) return sessionProfile('cx', codexThread)
-  if (antigravity) return sessionProfile('agy', antigravity)
   if (claudeCode) return sessionProfile('cc', claudeCode)
   const named = owner || userInfo().username
   if (!PROFILE_NAME.test(named)) throw new Refused(`身份 ${named} 不是身份名：字母开头，后面最多 31 个字母、数字或连字符；设 NAWABAN_OWNER`, 2)
@@ -347,7 +346,7 @@ const close: Verb = async (argv) => {
 
 export const closeDone = (ref: string) => close([ref, '--done'])
 
-export const profilesTheHookSessionMayHold = (session: string) => (['cx', 'agy', 'cc'] as const).map((agent) => sessionProfile(agent, session))
+export const profilesTheHookSessionMayHold = (session: string) => (['cx', 'cc'] as const).map((agent) => sessionProfile(agent, session))
 
 async function heldByAnyOf(profiles: string[]): Promise<{ id: string; channel: string; as: string; labels: Record<string, string> }[]> {
   return (await all({ state: 'claimed' })).flatMap((task) => {
