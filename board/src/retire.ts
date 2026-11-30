@@ -5,11 +5,13 @@ import { basename, dirname, join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { board, type MessageView } from '@vercel/board'
 import { accountElseNull } from './github-account.ts'
-import { mainCheckoutRealPathOf, msOf, REDISPATCH_SUFFIX, removedWorktreeOf, stdoutOrNullOnFailure, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf, type Terminal } from './dispatch.ts'
+import { mainCheckoutRealPathOf, msOf, principalOfThisBoardToken, REDISPATCH_SUFFIX, removedWorktreeOf, stdoutOrNullOnFailure, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf, type Terminal } from './dispatch.ts'
 import { all, everyReplyOf, key, live, profile, resolve, state } from './tasks.ts'
 import { answer, EXIT, Refused, type Said } from './said.ts'
 import { typedInTheBoxOf } from './input-box.ts'
-import { gaveUpOn, owedIn, rememberOwed, type Owed } from './owed.ts'
+import { assigneesOf } from './github-push.ts'
+import { copyElseWhyNot, ignoredFilesNotMadeAgainElseNullUnread, named, notCopied } from './keep-files.ts'
+import { gaveUpOn, owedIn, rememberOwed, RETIRE_OFF_FILE, retiringByItselfIsOff, type Owed } from './owed.ts'
 import { boardDirAsConfiguredWhenAsked } from './server.ts'
 import { boardKeptByServe, EVENTS_THAT_END_A_CLAIM } from './views.ts'
 
@@ -31,9 +33,9 @@ const CLOSED_FOR_GOOD = ['completed', 'canceled']
 type Window = Terminal & { pid?: number; parent?: string | null; records?: Record<string, { state?: string }> | null }
 type Open = { task: MessageView; dispatch: { terminal: string; at: string } | null }
 type Surroundings = { root: string; windows: Window[]; open: Open[]; discardDraft: boolean }
-type Reason = { why: string; mayPass: boolean }
+type Reason = { why: string; mayPass: boolean; onlyIgnoredFiles?: true }
 type Standing = 'notAWorker' | 'holdsTickets' | 'settled'
-type Verdict = { window: Window; kept: Reason | null; worktree: string | null; standing: Standing }
+type Verdict = { window: Window; kept: Reason | null; worktree: string | null; standing: Standing; leaves?: string }
 
 const lasting = (why: string): Reason => ({ why, mayPass: false })
 const passing = (why: string): Reason => ({ why, mayPass: true })
@@ -146,6 +148,14 @@ async function worktreeNotDisposableElseNull(worktree: string, root: string): Pr
   return status.trim() ? lasting('有没提交的改动') : notPushedElseNull(worktree, root)
 }
 
+async function ignoredFilesElseNull(worktree: string, copiedTo: string | null): Promise<Reason | null> {
+  const files = await ignoredFilesNotMadeAgainElseNullUnread(worktree)
+  if (files === null) return passing('读不到有没有被忽略的文件')
+  const atRisk = copiedTo ? await notCopied(worktree, copiedTo, files) : files
+  if (!atRisk.length) return null
+  return { ...lasting(`有被忽略、说不准还要不要的文件 ${atRisk.length} 个：${named(atRisk)}（拷走再删：nawaban retire --worktree ${worktree} --yes）`), onlyIgnoredFiles: true }
+}
+
 async function claimEndsSinceDispatch(o: Open): Promise<string | null> {
   let after = o.task.id
   let last: string | null = null
@@ -223,7 +233,9 @@ async function verdictOn(named: string, s: Surroundings): Promise<Verdict> {
     if (undisposable) return settled(undisposable)
   }
   const draft = await draftElseNull(address, s.discardDraft)
-  return draft ? settled(draft) : { window, kept: null, worktree, standing: 'settled' }
+  if (draft) return settled(draft)
+  const leaves = worktree ? (await ignoredFilesElseNull(worktree, null))?.why : undefined
+  return { window, kept: null, worktree, standing: 'settled', leaves }
 }
 
 async function namesOfItsTicket(v: Verdict): Promise<string[]> {
@@ -276,12 +288,14 @@ async function confirmedClosed(address: string, until: number): Promise<boolean>
 
 const pauseAfter = (tries: number, until: number) => pause(Math.max(0, Math.min(RETRY_PAUSES_MS[tries] ?? LONGEST_RETRY_PAUSE_MS, until - Date.now())))
 
-async function worktreeLeftElseNull(worktree: string, root: string): Promise<Reason | null> {
+async function worktreeLeftElseNull(worktree: string, root: string, ignoredFilesCopiedTo: string | null = null): Promise<Reason | null> {
   const left = (r: Reason): Reason => ({ ...r, why: `窗口已关，worktree ${worktree} ${r.why}` })
   const changed = await worktreeNotDisposableElseNull(worktree, root)
   if (changed) return left({ ...changed, why: `留着：${changed.why}` })
   const process = await processInsideElseNull(worktree)
   if (process) return left({ ...process, why: `留着：${process.why}` })
+  const ignored = await ignoredFilesElseNull(worktree, ignoredFilesCopiedTo)
+  if (ignored) return ignored
   const unremoved = await failureElseNull('git', ['-C', root, 'worktree', 'remove', worktree])
   return unremoved && existsSync(worktree) ? left(passing(`没删成：${unremoved}`)) : null
 }
@@ -305,11 +319,11 @@ async function closeThenRemoveElseWhyNot(v: Verdict, root: string, until: number
   if (!(await confirmedClosed(address, until))) return lasting('发了 hc kill，窗口没确认关上')
   if (!v.worktree) return null
   const left = await worktreeLeftOnceRetriedElseNull(v.worktree, root, Math.max(until, Date.now() + A_CLOSED_WINDOWS_PROCESSES_END_WITHIN_MS))
-  return left && lasting(left.why)
+  return left && { ...left, mayPass: false }
 }
 
 const lineOf = (v: Verdict) =>
-  `  ${v.window.address} ${v.window.name ?? '-'}：${v.kept?.why ?? (v.worktree ? `关窗，删 ${v.worktree}` : '只关窗，worktree 已不在')}`
+  `  ${v.window.address} ${v.window.name ?? '-'}：${v.kept?.why ?? (v.leaves ? `关窗，worktree 留着：${v.leaves}` : v.worktree ? `关窗，删 ${v.worktree}` : '只关窗，worktree 已不在')}`
 
 function everyBoardRequestEndsBy(until: number) {
   const fetchOnce = globalThis.fetch
@@ -332,10 +346,10 @@ async function verdictsOf({ addresses, root, discardDraft }: Round): Promise<Ver
 async function actedOn(v: Verdict, r: Round): Promise<Verdict | null> {
   if (v.kept) return v.kept.mayPass && !r.lastTry ? null : v
   if (!r.yes) return v
-  const kept = await retireOneElseWhyNot(v, r)
-  if (!kept) return v
-  if (kept.mayPass && !r.lastTry) return null
-  throw new Refused(`${v.window.address} ${kept.why}。后面的没动`, EXIT.refused, '查清再跑 nawaban retire')
+  const retired = await retiredElseKept(v, r)
+  if (!retired.kept) return retired
+  if (retired.kept.mayPass && !r.lastTry) return null
+  throw new Refused(`${v.window.address} ${retired.kept.why}。后面的没动`, EXIT.refused, '查清再跑 nawaban retire')
 }
 
 async function roundElseNullToRetry(r: Round): Promise<{ done: Verdict[]; again: string[] } | null> {
@@ -370,15 +384,17 @@ async function retriedUntil(all: string[], r: Pick<Round, 'root' | 'yes' | 'disc
   return done
 }
 
-async function retireOneElseWhyNot(before: Verdict, r: Pick<Round, 'root' | 'discardDraft' | 'until'>): Promise<Reason | null> {
+async function retiredElseKept(before: Verdict, r: Pick<Round, 'root' | 'discardDraft' | 'until'>): Promise<Verdict> {
   const { address } = before.window
   const v = await surroundings(r.root, r.discardDraft).then((s) => verdictOn(address, s), (error: Error) => ({ ...before, kept: passing(`看板读不到：${error.message}`) }))
-  if (v.kept) return { ...v.kept, why: `没收：刚变成${v.kept.why}` }
+  if (v.kept) return { ...v, kept: { ...v.kept, why: `没收：刚变成${v.kept.why}` } }
   const task = await ticketItsReasonGoesOn(v)
-  const kept = await closeThenRemoveElseWhyNot(v, r.root, r.until)
+  const left = await closeThenRemoveElseWhyNot(v, r.root, r.until)
+  const kept = left?.onlyIgnoredFiles ? null : left
+  const leaves = left?.onlyIgnoredFiles ? left.why : undefined
   const retrying = kept?.mayPass && Date.now() < r.until
-  if (!retrying) await noteOnce(task, kept ? `retire: 没收 ${address} — ${kept.why}` : `retire: 收了 ${address}，${v.worktree ? 'worktree 已删' : 'worktree 早已不在'}`)
-  return kept
+  if (!retrying) await noteOnce(task, kept ? `retire: 没收 ${address} — ${kept.why}` : `retire: 收了 ${address}，${leaves ? `worktree 留着：${leaves}` : v.worktree ? 'worktree 已删' : 'worktree 早已不在'}`)
+  return { ...v, kept, leaves }
 }
 
 async function dispatchedWorktreesNobodySitsIn(root: string, windows: Window[]): Promise<string[]> {
@@ -395,27 +411,39 @@ async function dispatchedWorktreesNobodySitsIn(root: string, windows: Window[]):
   return empty
 }
 
+async function notOursElseNull(task: MessageView, worktreeName: string, root: string): Promise<Reason | null> {
+  const me = await principalOfThisBoardToken('认 worktree 是不是本机派的')
+  const dispatchedHere = (await everyReplyOf(task.id)).some((r) => !r.deleted && r.by.principal === me && r.blocks.some((b) => b.schema === 'nawaban-dispatch' && (b.data as { worker: string }).worker === worktreeName))
+  if (!dispatchedHere) return lasting(`没有本机派它的记录：${key(task)}`)
+  const account = (await accountElseNull(root))?.toLowerCase()
+  const others = assigneesOf(task).filter((login) => login.toLowerCase() !== account)
+  if (others.length) return lasting(`票在别人名下：${key(task)} 归 ${others.join('、')}`)
+  const openedOnGithubBy = task.author?.kind === 'external' ? task.author.handle : null
+  return openedOnGithubBy && openedOnGithubBy.toLowerCase() !== account ? lasting(`票是别人开的：${key(task)} 由 ${openedOnGithubBy} 开`) : null
+}
+
 const closedForGood = (task: MessageView) => CLOSED_FOR_GOOD.includes(task.task?.state ?? '')
 
-async function windowlessVerdictElseNullWhileItsTicketIsOpen(path: string, root: string, tickets: Tickets): Promise<Verdict | null> {
+async function windowlessVerdictElseNullWhileItsTicketIsOpen(path: string, root: string, tickets: Tickets, ignoredFilesWillBeCopied = false): Promise<Verdict | null> {
   const v: Verdict = { window: { address: path, name: basename(path).slice(basename(root).length + 1) }, kept: null, worktree: path, standing: 'settled' }
   const task = await itsTicket(v, tickets)
   if (task && !closedForGood(task)) return null
-  const kept = task ? ((await worktreeNotDisposableElseNull(path, root)) ?? (await notMergedElseNull(path, root)) ?? (await processInsideElseNull(path))) : lasting('认不出它的票，核不了关没关')
+  const kept = task ? ((await worktreeNotDisposableElseNull(path, root)) ?? (await notMergedElseNull(path, root)) ?? (await notOursElseNull(task, v.window.name!, root)) ?? (ignoredFilesWillBeCopied ? null : await ignoredFilesElseNull(path, null)) ?? (await processInsideElseNull(path))) : lasting('认不出它的票，核不了关没关')
   return { ...v, kept }
 }
 
-async function removedWindowlessElseWhyNot(v: Verdict, root: string): Promise<Reason | null> {
+async function removedWindowlessElseWhyNot(v: Verdict, root: string, ignoredFilesCopiedTo: string | null = null): Promise<Reason | null> {
   const stillNobody = (await dispatchedWorktreesNobodySitsIn(root, await liveWindows())).includes(v.worktree!)
   if (!stillNobody) return passing('刚有终端进去')
-  const left = await worktreeLeftElseNull(v.worktree!, root)
-  if (!left) await noteOnce(await ticketItsReasonGoesOn(v), `retire: 删了没窗口的 worktree ${v.worktree}`)
+  const left = await worktreeLeftElseNull(v.worktree!, root, ignoredFilesCopiedTo)
+  if (!left) await noteOnce(await ticketItsReasonGoesOn(v), `retire: 删了没窗口的 worktree ${v.worktree}${ignoredFilesCopiedTo ? `，被忽略的文件拷到 ${ignoredFilesCopiedTo}` : ''}`)
   return left
 }
 
-async function windowlessVerdicts(paths: string[], root: string, yes: boolean, tickets = everyTicketReadAtMostOnce()): Promise<Verdict[]> {
+async function windowlessVerdicts(paths: string[], root: string, yes: boolean, tickets = everyTicketReadAtMostOnce(), toldToStop = () => false): Promise<Verdict[]> {
   const verdicts: Verdict[] = []
   for (const path of paths) {
+    if (toldToStop()) break
     const v = await windowlessVerdictElseNullWhileItsTicketIsOpen(path, root, tickets)
     if (v) verdicts.push(yes && !v.kept ? { ...v, kept: await removedWindowlessElseWhyNot(v, root) } : v)
   }
@@ -429,24 +457,30 @@ async function dueElseNull(v: Verdict, root: string, tickets: Tickets): Promise<
   return v.kept || !v.worktree ? v : { ...v, kept: await notMergedElseNull(v.worktree, root) }
 }
 
-async function dueVerdicts(windows: Window[], s: Surroundings, yes: boolean, tickets: Tickets): Promise<Verdict[]> {
+async function dueVerdicts(windows: Window[], s: Surroundings, yes: boolean, tickets: Tickets, toldToStop: () => boolean): Promise<Verdict[]> {
   const verdicts: Verdict[] = []
   for (const w of windows) {
+    if (toldToStop()) break
     const v = await dueElseNull(await verdictOn(w.address, s), s.root, tickets)
-    if (v) verdicts.push(yes && !v.kept ? { ...v, kept: await retireOneElseWhyNot(v, { root: s.root, discardDraft: false, until: Date.now() }) } : v)
+    if (v) verdicts.push(yes && !v.kept ? await retiredElseKept(v, { root: s.root, discardDraft: false, until: Date.now() }) : v)
   }
   return verdicts
 }
 
-async function owedAfter(v: Verdict, before: Owed | undefined): Promise<Owed> {
+const worktreeItLeaves = (v: Verdict): Verdict[] =>
+  v.kept || !v.leaves || !v.worktree ? [] : [{ ...v, window: { address: v.worktree, name: v.window.name }, kept: lasting(v.leaves), leaves: undefined }]
+
+async function owedAfter(v: Verdict, before: Owed | undefined, yes: boolean): Promise<Owed> {
   const { why, mayPass } = v.kept!
   const sameReason = before?.reason === why
-  if (!sameReason && !mayPass) await noteOnce(await ticketItsReasonGoesOn(v), `retire: 没收 ${v.window.address} — ${why}`)
+  if (yes && !sameReason && !mayPass) await noteOnce(await ticketItsReasonGoesOn(v), `retire: 没收 ${v.window.address} — ${why}`)
   return { at: v.window.address, name: v.window.name ?? null, reason: why, since: before?.since ?? Date.now(), tries: sameReason ? before.tries + 1 : 1 }
 }
 
 async function retireDue(root: string, yes: boolean): Promise<Said> {
   const dir = boardDirAsConfiguredWhenAsked()
+  const toldToStop = () => yes && retiringByItselfIsOff(dir)
+  if (toldToStop()) return { shown: `自动收关着，什么都没收：删掉 ${join(dir, RETIRE_OFF_FILE)} 就再开`, json: { retired: [], owed: [], off: true } }
   const before = new Map((await owedIn(dir, root)).items.map((o) => [o.at, o]))
   const windows = await liveWindows()
   const inWorktrees = windows.filter((w) => w.cwd?.startsWith(`${root}-`))
@@ -455,28 +489,49 @@ async function retireDue(root: string, yes: boolean): Promise<Said> {
   const tried = inWorktrees.filter((w) => !gaveUp(w.address))
   const s: Surroundings | null = tried.length ? { root, windows, open: await openTickets(), discardDraft: false } : null
   const tickets = everyTicketReadAtMostOnce()
-  const verdicts = [...(s ? await dueVerdicts(tried, s, yes, tickets) : []), ...(await windowlessVerdicts(paths.filter((p) => !gaveUp(p)), root, yes, tickets))]
+  const verdicts = [...(s ? await dueVerdicts(tried, s, yes, tickets, toldToStop) : []), ...(await windowlessVerdicts(paths.filter((p) => !gaveUp(p)), root, yes, tickets, toldToStop))]
   const owed = [...inWorktrees.map((w) => w.address), ...paths].filter(gaveUp).map((at) => before.get(at)!)
-  for (const v of verdicts) if (v.kept) owed.push(await owedAfter(v, before.get(v.window.address)))
-  if (yes) await rememberOwed(dir, root, owed)
+  for (const v of verdicts.flatMap((v) => (v.kept ? [v] : worktreeItLeaves(v)))) owed.push(await owedAfter(v, before.get(v.window.address), yes))
+  if (yes && !toldToStop()) await rememberOwed(dir, root, owed)
   const gone = verdicts.filter((v) => !v.kept)
   return { shown: [...(gone.length ? [`${yes ? '收了' : '将收'} ${gone.length} 个：`, ...gone.map(lineOf)] : []), ...(owed.length ? [`该收没收 ${owed.length} 个：`, ...owed.map((o) => `  ${o.at} ${o.name ?? '-'}：${o.reason}`)] : [])].join('\n'), json: { retired: gone.map((v) => v.window.address), owed } }
 }
 
-const asListed = (v: Verdict) => (v.kept ? { terminal: v.window.address, reason: v.kept.why } : { terminal: v.window.address, worktree: v.worktree })
+async function retireNamedWorktree(named: string, root: string, yes: boolean): Promise<Said> {
+  const path = await realpath(named).catch(() => named)
+  const refused = (why: string) => new Refused(`${path} ${why}，没删`)
+  if (!(await dispatchedWorktreesNobodySitsIn(root, await liveWindows())).includes(path)) throw refused(`不是 ${basename(root)} 派出的 worktree，或者还有终端在里面`)
+  const v = await windowlessVerdictElseNullWhileItsTicketIsOpen(path, root, everyTicketReadAtMostOnce(), true)
+  if (!v) throw refused('的票没关')
+  if (v.kept) throw refused(v.kept.why)
+  const files = await ignoredFilesNotMadeAgainElseNullUnread(path)
+  if (files === null) throw refused('读不到有没有被忽略的文件')
+  const to = join(dirname(boardDirAsConfiguredWhenAsked()), 'retire-before', key((await ticketItsReasonGoesOn(v))!), basename(path))
+  const json = { worktree: path, copiedTo: to, files }
+  if (!yes) return { shown: `将拷 ${files.length} 个到 ${to}：${files.join('、')}\n再删 ${path}。要做加 --yes`, json }
+  const uncopied = files.length ? await copyElseWhyNot(path, to, files) : null
+  if (uncopied) throw refused(uncopied)
+  const left = await removedWindowlessElseWhyNot(v, root, files.length ? to : null)
+  if (left) throw refused(left.why)
+  return { done: `删了 ${path}，${files.length} 个被忽略的文件在 ${to}`, json }
+}
+
+const asListed = (v: Verdict) => (v.kept ? { terminal: v.window.address, reason: v.kept.why } : { terminal: v.window.address, worktree: v.worktree, ...(v.leaves ? { leaves: v.leaves } : {}) })
 
 export function retire(argv: string[]): Promise<number> {
   return answer(argv, async (): Promise<Said> => {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { yes: { type: 'boolean' }, wait: { type: 'string', default: '0s' }, due: { type: 'boolean' }, 'discard-draft': { type: 'boolean' }, json: { type: 'boolean' } } })
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { yes: { type: 'boolean' }, wait: { type: 'string', default: '0s' }, due: { type: 'boolean' }, worktree: { type: 'string' }, 'discard-draft': { type: 'boolean' }, json: { type: 'boolean' } } })
     const discardDraft = !!values['discard-draft']
     const yes = !!values.yes
     if (discardDraft && !positionals.length) throw new Refused('--discard-draft 要点名终端：nawaban retire <终端> --yes --discard-draft', EXIT.misused)
     if (values.due && positionals.length) throw new Refused('--due 自己找该收的，不点名', EXIT.misused)
+    if (values.worktree !== undefined && (positionals.length || values.due || discardDraft)) throw new Refused('--worktree 只点名一个没窗口的 worktree，不和终端、--due、--discard-draft 一起用', EXIT.misused)
     const until = Date.now() + msOf(values.wait)
     everyBoardRequestEndsBy(until)
     const root = await mainCheckoutRealPathOf(process.cwd())
     if (!root) throw new Refused('retire 要在 worker 所属的那个 git 仓库里跑')
     if (values.due) return retireDue(root, yes)
+    if (values.worktree !== undefined) return retireNamedWorktree(values.worktree, root, yes)
     const addresses = positionals.length ? positionals : (await liveWindows()).map((w) => w.address)
     const verdicts = await retriedUntil(addresses, { root, yes, discardDraft, until })
     const windowless = positionals.length ? [] : await windowlessVerdicts(await dispatchedWorktreesNobodySitsIn(root, await liveWindows()), root, yes)
