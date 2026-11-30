@@ -38,6 +38,7 @@ case "$1 $2" in
   "auth token") echo tok-declared ;;
   "pr view") cat "$GH_PR" ;;
   "run list") if [ -n "$GH_RUNS_FAIL" ]; then echo 'HTTP 502' >&2; exit 1; elif [ -n "$GH_RUNS" ]; then printf '%s' "$GH_RUNS"; else echo '[]'; fi ;;
+  "api --paginate") if [ -n "$GH_FINDINGS" ]; then cat "$GH_FINDINGS"; else echo 'HTTP 502' >&2; exit 1; fi ;;
   "pr merge") if [ -s "$GH_MERGE_FAILS" ]; then head -n1 "$GH_MERGE_FAILS" >&2; sed -i.bak 1d "$GH_MERGE_FAILS"; exit 1; fi ;;
 esac
 `
@@ -1031,7 +1032,7 @@ it('refuses on a FAIL at this head another verifier passed, until the one that f
   expect((await mergeAsTheWorker('V-FAIL', 't98', worktree)).code).toBe(0)
 })
 
-it('needs a run for a path moved out of what users see, and for one it can not place', async () => {
+it('needs a run for a path moved out of what users see', async () => {
   const moved = await greenPrChanging('V-RENAME', 't99a', ['web/src/app.tsx'])
   await git(moved.worktree, 'push', '-q', 'origin', 'HEAD:main')
   await git(moved.worktree, 'fetch', '-q', 'origin', 'main')
@@ -1043,12 +1044,92 @@ it('needs a run for a path moved out of what users see, and for one it can not p
   const head = (await git(moved.worktree, 'rev-parse', 'HEAD')).stdout.trim()
   await writeFile(join(tmp, 'pr-V-RENAME.json'), JSON.stringify({ ...greenCodePr('V-RENAME'), createdAt: OPENED_AFTER_THE_GATE, headRefOid: head, comments: [{ body: `Codex review：无挡合并（${head.slice(0, 7)}）` }] }))
   expect((await mergeAsTheWorker('V-RENAME', 't99a', moved.worktree)).code).toBe(1)
-  const odd = await greenPrChanging('V-ODD', 't99b', ['something.new'])
-  expect((await mergeAsTheWorker('V-ODD', 't99b', odd.worktree)).code).toBe(1)
+})
+
+it('needs a run when the diff can not be read', async () => {
+  const { id, worktree } = await workerOnItsOwnTicket('V-NODIFF', 't99c', { ...greenCodePr('V-NODIFF'), createdAt: OPENED_AFTER_THE_GATE }, 'dispatched', 'nawaban')
+  const r = await mergeAsTheWorker('V-NODIFF', 't99c', worktree)
+  expect(r.code).toBe(1)
+  expect(await lastNote(id)).toContain('核不出改了哪些文件')
+})
+
+it.each(['web/src/app.tsx', 'herdr/mods/nawaban-board/logic.js', 'herdr/install-mod.sh', 'install.sh'])('needs a run for a change to %s', async (path) => {
+  const key = `V-SEEN-${path.replace(/\W/g, '-').toUpperCase()}`
+  const { id, worktree } = await greenPrChanging(key, `t${key}`, ['board/src/merge.ts', path])
+  expect((await mergeAsTheWorker(key, `t${key}`, worktree)).code).toBe(1)
+  expect(await lastNote(id)).toContain(`改了用户能看到的 ${path}`)
 })
 
 it.each([
-  ['V-DOCS', 'docs and tests and CI only', ['docs/a.md', 'skills/x/SKILL.md', 'board/test/a.test.ts', 'tests/test_a.py', 'herdr/mods/a/b.test.js', '.github/workflows-notes/a.txt'], 'nawaban', OPENED_AFTER_THE_GATE],
+  ['V-GONE', 'hc no longer knows', null],
+  ['V-BLANK', 'hc knows but not its session', { state: 'finished', labels: {} }],
+])('%s: takes no verdict while a terminal dispatched on the ticket is one %s, naming it', async (key, _what, terminal) => {
+  const { id, worktree, head } = await greenPrChanging(key, `t${key}`, ['web/src/app.tsx'])
+  await writeFile(join(tmp, 'workers', `${key}-old.json`), terminal ? JSON.stringify(terminal) : 'not found')
+  await dispatchedTo(id, `${key}-old`)
+  await dispatchedTo(id, `t${key}`)
+  await says(VERIFIER_SESSION, worktree, key, verdict('PASS', head))
+  const r = await mergeAsTheWorker(key, `t${key}`, worktree)
+  expect(r.code).toBe(1)
+  expect(r.gh).not.toMatch(/^pr merge/m)
+  expect(await lastNote(id)).toContain(`派过的终端 ${key}-old 认不出是哪个会话`)
+})
+
+const CODEX = 'chatgpt-codex-connector'
+const COMMIT_CODEX_REVIEWED = 'c'.repeat(40)
+const codexState = (has_unresolved_findings: boolean) => ({
+  author: { login: CODEX },
+  body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: COMMIT_CODEX_REVIEWED, has_unresolved_findings, status: 'completed' }, security_review: { commit_sha: null, has_unresolved_findings: null, status: null } })} -->`,
+})
+const finding = (id: number, original_commit_id = COMMIT_CODEX_REVIEWED) => ({ id, in_reply_to_id: null, original_commit_id, login: `${CODEX}[bot]`, body: 'P2' })
+const replyTo = (in_reply_to_id: number, body: string, login = 'victorGPT') => ({ id: 100 + in_reply_to_id, in_reply_to_id, original_commit_id: COMMIT_CODEX_REVIEWED, login, body })
+
+async function mergeWithCodexFindings(key: string, unresolved: boolean, findings: object[] | null) {
+  const pr = greenCodePr(key)
+  const { id, worktree } = await workerOnItsOwnTicket(key, `t${key}`, { ...pr, comments: [...(pr.comments as object[]), codexState(unresolved)] })
+  const listed = join(tmp, `findings-${key}`)
+  if (findings) await writeFile(listed, findings.map((f) => JSON.stringify(f)).join('\n'))
+  return { id, r: await mergeAsTheWorker(key, `t${key}`, worktree, findings ? { GH_FINDINGS: listed } : {}) }
+}
+
+it.each([
+  ['F-NONE', 'no reply', [finding(7)]],
+  ['F-ONE', 'a reason for only one of two', [finding(7), finding(8), replyTo(8, '不挡：只影响测试')]],
+  ['F-THIN', 'a reply that gives no reason', [finding(7), replyTo(7, '看到了\n不挡：')]],
+  ['F-BOT', 'a reason the bot wrote', [finding(7), replyTo(7, '不挡：x', `${CODEX}[bot]`)]],
+])('%s: refuses a PR with unresolved cloud Codex findings and %s, however the review comment reads', async (key, _what, findings) => {
+  const { id, r } = await mergeWithCodexFindings(key, true, findings)
+  expect(r.code).toBe(1)
+  expect(r.gh).not.toMatch(/^pr merge/m)
+  expect(r.stderr).toContain('pulls/5/comments/7/replies')
+  expect(await lastNote(id)).toContain('merge: 拒合 — 云端 Codex 有没解决的发现')
+})
+
+it('refuses when Codex says findings are unresolved and none can be found at the commit it reviewed', async () => {
+  const { r } = await mergeWithCodexFindings('F-LOST', true, [finding(7, '0'.repeat(40)), replyTo(7, '不挡：旧的')])
+  expect(r.code).toBe(1)
+  expect(r.stderr).toContain('@codex review')
+  expect(r.gh).not.toMatch(/^pr merge/m)
+})
+
+it('waits when the findings Codex says are unresolved can not be listed', async () => {
+  const { r } = await mergeWithCodexFindings('F-DOWN', true, null)
+  expect(r.code).toBe(3)
+  expect(r.gh).not.toMatch(/^pr merge/m)
+})
+
+it.each([
+  ['F-WHY', 'every unresolved finding has a reason', true, [finding(7), replyTo(7, '不挡：只影响测试'), finding(8), replyTo(8, '看过。\n不挡：已修，见 abc1234'), finding(9, '0'.repeat(40))]],
+  ['F-CLEAN', 'Codex says none is unresolved', false, null],
+] as const)('%s: merges when %s', async (key, _what, unresolved, findings) => {
+  const { r } = await mergeWithCodexFindings(key, unresolved, findings && [...findings])
+  expect(r.stderr).toBe('')
+  expect(r.code).toBe(0)
+})
+
+it.each([
+  ['V-INFRA', 'what no user sees', ['board/src/merge.ts', 'hooks/a.sh', 'skills/x/a.py', 'something.new'], 'nawaban', OPENED_AFTER_THE_GATE],
+  ['V-DOCS', 'docs and tests and CI only', ['docs/a.md', 'web/README.md', 'skills/x/SKILL.md', 'board/test/a.test.ts', 'tests/test_a.py', 'herdr/mods/a/b.test.js', '.github/workflows-notes/a.txt'], 'nawaban', OPENED_AFTER_THE_GATE],
   ['V-INFLIGHT', 'a PR opened before the gate', ['web/src/app.tsx'], 'nawaban', OPENED_BEFORE_THE_GATE],
   ['V-OTHER', 'a ticket of another project', ['web/src/app.tsx'], 'huafa', OPENED_AFTER_THE_GATE],
 ])('%s: merges with no run %s', async (key, _what, paths, channel, createdAt) => {

@@ -24,7 +24,10 @@ const NO_BLOCKER_REVIEW_LINE = /(?:review|评审结论)[:：]\s*无挡/i
 const SHA_PREFIX_A_REVIEW_NAMES = /\b[0-9a-f]{7,40}\b/gi
 const PROJECT_WHOSE_PULL_REQUESTS_NEED_A_RUN = 'nawaban'
 const PULL_REQUESTS_OPENED_BEFORE_NEED_NO_RUN = '2026-12-01T00:00:00Z'
-const PATH_NO_USER_SEES = /\.md$|\.test\.[jt]sx?$|^\.github\/|^board\/test\/|^tests\//
+const PATH_USERS_SEE = /^(?:web|herdr)\/(?!.*(?:\.md|\.test\.[jt]sx?)$)|^install\.sh$/
+const CLOUD_CODEX = 'chatgpt-codex-connector'
+const CLOUD_CODEX_STATE = /<!-- codex-review-state:\S+ (.*) -->/
+const WHY_IT_DOES_NOT_BLOCK = /^不挡[:：][ \t]*\S/m
 const AGENT_SESSION_PROFILE = /^(?:cc|cx|agy)-/
 const WORKTREE_BRANCH = /^wt\/(.+)$/
 const PULL_REQUEST_EVENTS = ['pull_request', 'pull_request_target']
@@ -51,7 +54,7 @@ type PullRequest = {
   headRefOid: string
   files: { path: string }[]
   statusCheckRollup: Check[]
-  comments: { body: string }[]
+  comments: { author?: { login: string }; body: string }[]
   mergeCommit: { oid: string } | null
 }
 type Outcome =
@@ -92,6 +95,38 @@ const reviewLineNamesHead = (line: string, head: string) =>
   NO_BLOCKER_REVIEW_LINE.test(line) && (line.match(SHA_PREFIX_A_REVIEW_NAMES) ?? []).some((sha) => head.startsWith(sha.toLowerCase()))
 const reviewedAtHead = (pr: PullRequest) => pr.comments.some((c) => c.body.split('\n').some((line) => reviewLineNamesHead(line, pr.headRefOid)))
 
+type CloudReview = { commit_sha: string | null; has_unresolved_findings: boolean | null }
+type ReviewComment = { id: number; in_reply_to_id: number | null; original_commit_id: string; login: string; body: string }
+
+function cloudCodexStatesOf(pr: PullRequest): CloudReview[] | null {
+  const states = pr.comments.flatMap((c) => (c.author?.login === CLOUD_CODEX ? (CLOUD_CODEX_STATE.exec(c.body)?.[1] ?? []) : []))
+  try {
+    return states.flatMap((state) => Object.values(JSON.parse(state) as Record<string, CloudReview>))
+  } catch {
+    return null
+  }
+}
+
+async function cloudCodexFindingsNotAnswered(pr: PullRequest): Promise<Outcome | null> {
+  const states = cloudCodexStatesOf(pr)
+  if (!states) return { kind: 'refused', why: '读不懂云端 Codex 评论里的 state，核不了它有没有没解决的发现', next: `在 PR 上评论 @codex review 让它重审，再跑 nawaban merge ${pr.number}` }
+  const reviewed = states.filter((s) => s.has_unresolved_findings).map((s) => s.commit_sha)
+  if (!reviewed.length) return null
+  const listed = await stdoutOrNullOnFailure('gh', ['api', '--paginate', `repos/{owner}/{repo}/pulls/${pr.number}/comments?per_page=100`, '--jq', '.[] | {id, in_reply_to_id, original_commit_id, login: .user.login, body}'])
+  if (listed === null) return { kind: 'waiting', on: '云端 Codex 有没解决的发现，但查不到是哪几条（gh api 失败）' }
+  const comments: ReviewComment[] = listed.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  const byCodex = (c: ReviewComment) => c.login === `${CLOUD_CODEX}[bot]`
+  const findings = comments.filter((c) => byCodex(c) && !c.in_reply_to_id && reviewed.includes(c.original_commit_id))
+  const unanswered = findings.filter((f) => !comments.some((c) => c.in_reply_to_id === f.id && !byCodex(c) && WHY_IT_DOES_NOT_BLOCK.test(c.body)))
+  if (!findings.length) return { kind: 'refused', why: '云端 Codex 有没解决的发现，在它审的 commit 上找不到是哪几条', next: `在 PR 上评论 @codex review 让它重审，再跑 nawaban merge ${pr.number}` }
+  if (!unanswered.length) return null
+  return {
+    kind: 'refused',
+    why: `云端 Codex 有没解决的发现，${unanswered.length} 条没写为什么不挡`,
+    next: [`逐条回复（修了就写修在哪个 commit），再跑 nawaban merge ${pr.number}：`, ...unanswered.map((f) => `gh api repos/{owner}/{repo}/pulls/${pr.number}/comments/${f.id}/replies -f body='不挡：<理由>'`)].join('\n  '),
+  }
+}
+
 const needsNoRunWhateverItChanges = (pr: PullRequest, task: MessageView) =>
   task.channel !== PROJECT_WHOSE_PULL_REQUESTS_NEED_A_RUN || Date.parse(pr.createdAt) < Date.parse(PULL_REQUESTS_OPENED_BEFORE_NEED_NO_RUN)
 
@@ -99,14 +134,19 @@ async function whatUsersSeeChangedElseNull(pr: PullRequest): Promise<string | nu
   const listedWithBothEndsOfARename = await stdoutOrNullOnFailure('git', ['diff', '-z', '--name-only', '--no-renames', `origin/main...${pr.headRefOid}`])
   const paths = listedWithBothEndsOfARename?.split('\0').filter(Boolean) ?? []
   if (!paths.length) return '核不出改了哪些文件，按用户能看到算'
-  const seen = paths.find((path) => !PATH_NO_USER_SEES.test(path))
+  const seen = paths.find((path) => PATH_USERS_SEE.test(path))
   return seen ? `改了用户能看到的 ${seen}` : null
 }
 
-async function profilesThatWroteIt(task: MessageView, replies: MessageView[]): Promise<Set<string | null>> {
-  const dispatched = await Promise.all(everyTerminalDispatchedOn(replies).map(terminalOf))
+async function profilesThatWroteIt(task: MessageView, replies: MessageView[]): Promise<{ wrote: Set<string | null>; unrecognised: string[] }> {
+  const terminals = everyTerminalDispatchedOn(replies).filter((address) => address !== process.env.HC_TERMINAL_ID)
+  const dispatched = await Promise.all(terminals.map(terminalOf))
+  const profiles = dispatched.map((t) => t && workerProfileOf(t))
   const claimed = await everyActorWhoClaimed(task)
-  return new Set([profile(), ...claimed.map((actor) => actor.slice(actor.lastIndexOf('+') + 1)), ...dispatched.map((t) => t && workerProfileOf(t))])
+  return {
+    wrote: new Set([profile(), ...claimed.map((actor) => actor.slice(actor.lastIndexOf('+') + 1)), ...profiles]),
+    unrecognised: terminals.filter((_, i) => !profiles[i]),
+  }
 }
 
 async function notRunByAnAgentThatDidNotWriteIt(pr: PullRequest, task: MessageView): Promise<Outcome | null> {
@@ -114,7 +154,14 @@ async function notRunByAnAgentThatDidNotWriteIt(pr: PullRequest, task: MessageVi
   const seen = await whatUsersSeeChangedElseNull(pr)
   if (!seen) return null
   const replies = (await everyReplyOf(task.id)).filter((r) => !r.deleted)
-  const wrote = await profilesThatWroteIt(task, replies)
+  const { wrote, unrecognised } = await profilesThatWroteIt(task, replies)
+  if (unrecognised.length) {
+    return {
+      kind: 'refused',
+      why: `${seen}，派过的终端 ${unrecognised.join('、')} 认不出是哪个会话，分不清真跑的是不是写的人`,
+      next: `hc 一时读不到就重跑 nawaban merge ${pr.number}；hc get 里已没有它或它的 revive 标签，就新建一张票、换分支重开 PR`,
+    }
+  }
   const latestOfEachVerifier = new Map<string, string>()
   for (const { text, by } of replies) {
     const run = runVerdictOf(text)
@@ -230,6 +277,8 @@ async function gateBeforeTheIrreversibleMerge(pr: PullRequest, task: MessageView
   if (!onlyDocs(pr) && !reviewedAtHead(pr)) {
     return { kind: 'refused', why: `没有对 head ${pr.headRefOid.slice(0, 7)} 的 review 无挡结论：PR 评论里贴一条「Codex review：无挡合并」或「<模型>（effort）评审结论：无挡合并问题」并写上这个 sha` }
   }
+  const unanswered = await cloudCodexFindingsNotAnswered(pr)
+  if (unanswered) return unanswered
   const notRun = await notRunByAnAgentThatDidNotWriteIt(pr, task)
   if (notRun) return notRun
   if (kr.length) await board().as(profile()).reply(task.id, resultsOf(kr))
