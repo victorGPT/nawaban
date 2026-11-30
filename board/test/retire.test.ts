@@ -289,18 +289,12 @@ it('looks again when the board fails to answer, until it does', async () => {
   expect(existsSync(cwd)).toBe(false)
 }, 90_000)
 
-it('waits once for all of them, not once for each, and not at all for a reason that stays', async () => {
-  for (const n of ['1', '2', '3', '4', '5', '6']) await worker(`t6${n}`, `busy-${n}`, { status: { state: 'working' } })
-  const began = Date.now()
-  const r = await retire(['--yes', '--wait', '8s'])
-  expect([r.code, killed(r.hc)]).toEqual([0, []])
-  expect(Date.now() - began).toBeLessThan(6 * 8_000)
-  for (const n of ['1', '2', '3', '4', '5', '6']) await rm(join(terminals, `t6${n}.json`))
+it('does not wait for a reason that stays', async () => {
   await worker('t67', 'stays', { screen: '────\n❯ 等我想一下\n────\n' })
-  const again = Date.now()
+  const began = Date.now()
   expect(reasonFor((await retire(['--yes', '--wait', '10m'])).stdout, 't67')).toContain('输入框')
-  expect(Date.now() - again).toBeLessThan(60_000)
-}, 120_000)
+  expect(Date.now() - began).toBeLessThan(60_000)
+}, 90_000)
 
 it('gives up on a board that never answers', async () => {
   const silent = await listen(() => new Promise<Response>(() => {}), 0)
@@ -312,3 +306,13 @@ it('gives up on a board that never answers', async () => {
   expect(killed(r.hc)).toEqual([])
   expect(existsSync(cwd)).toBe(true)
 }, 150_000)
+
+it('waits no longer than it was told for all the windows together, not that long for each', async () => {
+  for (const address of ['t91', 't92', 't93']) await worker(address, `busy-${address}`, { status: { state: 'working' } })
+  const started = Date.now()
+  const r = await retire(['--wait', '4s'])
+  const waited = Date.now() - started
+  expect(r.stdout).toMatch(/不收 3 个/)
+  expect(waited).toBeGreaterThanOrEqual(4_000)
+  expect(waited).toBeLessThan(10_000)
+})

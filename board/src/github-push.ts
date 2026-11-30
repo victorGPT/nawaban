@@ -2,11 +2,12 @@ import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { text as wholeOf } from 'node:stream/consumers'
 import type { board, MessageView } from '@vercel/board'
-import { closeTaskOfRootHere, githubIssueOfTask, keyOf, markerOf, PUSHED_AS, repliesOnTheIssue } from './github-tasks.ts'
+import { closeTaskOfRootHere, githubIssueOfTask, keyOf, markerOf, PUSHED_AS, repliesIn, repliesOnTheIssue } from './github-tasks.ts'
 import { githubSyncConfig, recordPush } from './github-sync-status.ts'
 import { githubAccountOf } from './github-account.ts'
 import { reposReadOnEveryUseSoEditsNeedNoRestart } from './impact.ts'
 import { Refused } from './said.ts'
+import { requestsLetInBetweenStretches } from './turns.ts'
 
 type Person = ReturnType<typeof board>
 export type GithubComment = { id: number; body: string }
@@ -89,15 +90,22 @@ export async function githubIssuePushedFrom(dir: string, task: MessageView) {
 
 const issueOf = (root: MessageView, repo: string) => (root.labels.issue?.startsWith(`${repo}#`) ? Number(root.labels.issue.slice(repo.length + 1)) : null)
 
-async function issueRoots(person: Person, channel: string, repo: string) {
-  const roots: { root: MessageView; issue: number }[] = []
+async function issuesWithTheThreadsRepliedIn(person: Person, channel: string, repo: string) {
+  const roots: MessageView[] = []
+  const repliedIn: MessageView[] = []
   for (let page = await person.threads({ channel, limit: THREADS_PAGE }); ; page = await person.threads({ channel, limit: THREADS_PAGE, before: page.older! })) {
-    for (const { message } of page.threads) {
-      const issue = issueOf(message, repo)
-      if (issue !== null && !message.deleted) roots.push({ root: message, issue })
+    for (const { message, replies } of page.threads) {
+      if (message.deleted) continue
+      roots.push(message)
+      if (replies) repliedIn.push(message)
     }
-    if (!page.older) return roots
+    if (!page.older) break
   }
+  const byIssueRoot = Map.groupBy(repliedIn, (m) => m.labels['issue-root'] ?? m.id)
+  return roots.flatMap((root) => {
+    const issue = issueOf(root, repo)
+    return issue === null ? [] : [{ root, issue, threads: byIssueRoot.get(root.id) ?? [] }]
+  })
 }
 
 export async function issueRoot(person: Pick<Person, 'threads'>, channel: string, repo: string, issue: number) {
@@ -247,8 +255,10 @@ async function sharesWaiting(person: Person, channel: string, repo: string) {
 export async function pushRepo(person: Person, channel: string, repo: string, poster: Poster, now = Date.now()) {
   let unpushed = 0
   const failures: string[] = []
-  for (const { root, issue } of await issueRoots(person, channel, repo)) {
-    const waiting = (await repliesOnTheIssue(person, channel, root)).filter(goesToGithub).sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
+  const letRequestsIn = requestsLetInBetweenStretches()
+  for (const { root, issue, threads } of await issuesWithTheThreadsRepliedIn(person, channel, repo)) {
+    await letRequestsIn()
+    const waiting = (await repliesIn(person, threads)).filter(goesToGithub).sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
     const pushed = { count: 0 }
     let stateLeft = root.labels[WANTED_STATE] ? 1 : 0
     try {
