@@ -774,12 +774,29 @@ it('starts a ticket dispatched again in a worktree of its own, with the last rep
   expect(r.hc).toContain('上一个 worker：re-do（hc t99），分支 wt/re-do')
   expect(r.hc).toContain('git merge wt/re-do')
   expect(r.hc).toContain('（最新的在最后）：\n早先的进展\n已完成：一半 / 卡点：评审说第 2 条没做\n编排者：这张返工\n照票正文')
-  expect(r.stdout).toContain(join(tmp, 'repo-re-do-r2'))
-  expect((await git(join(tmp, 'repo-re-do-r2'), 'branch', '--show-current')).stdout.trim()).toBe('wt/re-do-r2')
+  expect(r.stdout).toContain(join(tmp, 'repo-re-do_r2'))
+  expect((await git(join(tmp, 'repo-re-do_r2'), 'branch', '--show-current')).stdout.trim()).toBe('wt/re-do_r2')
   const third = await dispatchInTheRepositoryAsWindowAaaa1111(['RE-DO'], { HC_ORCH: 'to1' })
-  expect(third.hc).toContain('上一个 worker：re-do-r2（hc t99），分支 wt/re-do-r2')
+  expect(third.hc).toContain('上一个 worker：re-do_r2（hc t99），分支 wt/re-do_r2')
   expect(third.hc).toContain('没留报告')
-  expect(third.stdout).toContain(join(tmp, 'repo-re-do-r3'))
+  expect(third.stdout).toContain(join(tmp, 'repo-re-do_r3'))
+})
+
+it('starts a ticket again beside one already keyed like its second worktree', async () => {
+  await newTask('FIX')
+  await newTask('FIX_R2')
+  await dispatchInTheRepositoryAsWindowAaaa1111(['FIX'], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['FIX'], { HC_ORCH: 'to1' })
+  expect(r.stdout).toContain(join(tmp, 'repo-fix_r3'))
+})
+
+it('starts again a ticket whose key is as long as a worker name may be', async () => {
+  const key = 'LONG-'.padEnd(32, 'X')
+  await newTask(key)
+  await dispatchInTheRepositoryAsWindowAaaa1111([key], { HC_ORCH: 'to1' })
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111([key], { HC_ORCH: 'to1' })
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(r.hc).toContain(`--name ${key.toLowerCase().slice(0, 29)}_r2 --cwd ${join(tmp, `repo-${key.toLowerCase()}_r2`)} `)
 })
 
 it('names the branch a running worker took the ticket on with --to, and says when a branch is gone', async () => {

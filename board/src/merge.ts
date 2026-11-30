@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { block, board, type MessageView } from '@vercel/board'
 import { parse as parseYaml } from 'yaml'
-import { checksOf, envReachingThisBoardWithoutToken, finishAfterOwnScript, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, ownMergeScriptOf, REDISPATCH_SUFFIX, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, workerProfileOf } from './dispatch.ts'
+import { checksOf, envReachingThisBoardWithoutToken, finishAfterOwnScript, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, ownMergeScriptOf, REDISPATCH_SUFFIX, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, ticketKeyed, workerProfileOf } from './dispatch.ts'
 import { githubTokenOf } from './github-account.ts'
 import { mergeGate, projectOf, tasksThePullRequestNames } from './impact.ts'
 import { checkName, checkPassed, checkPending, checkSucceeded, type Check } from './pulls.ts'
@@ -396,8 +396,7 @@ async function refusedWhereTheRepositoryHasItsOwnMergeScript(pr: PullRequest, ta
 }
 
 async function ticketOfTheWorktreeNamed(name: string): Promise<MessageView | null> {
-  const ticketOf = (worktree: string) => resolve(worktree.toUpperCase()).catch(() => null)
-  return (await ticketOf(name)) ?? (REDISPATCH_SUFFIX.test(name) ? ticketOf(name.replace(REDISPATCH_SUFFIX, '')) : null)
+  return (await ticketKeyed(name)) ?? (REDISPATCH_SUFFIX.test(name) ? ticketKeyed(name.replace(REDISPATCH_SUFFIX, '')) : null)
 }
 
 async function outcomeOf(r: Run): Promise<Outcome> {

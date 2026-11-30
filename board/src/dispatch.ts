@@ -19,7 +19,8 @@ import { answer, EXIT, Refused, type Said } from './said.ts'
 const exec = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
 const PROBE_TIMEOUT_MS = 10_000
-const WORKER_NAME = /^[a-z0-9_-]{1,32}$/
+const WORKER_NAME_CHARS = 32
+const WORKER_NAME = new RegExp(`^[a-z0-9_-]{1,${WORKER_NAME_CHARS}}$`)
 const PARSE_ARGS_MISTAKES = ['ERR_PARSE_ARGS_UNKNOWN_OPTION', 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE']
 const CLOSED_STATES = ['completed', 'canceled', 'failed']
 const ENV_NAMING_THIS_BOARD_AND_CODEX_CONFIG_NOT_THE_BOARD_TOKEN = ['NAWABAN_BOARD_DIR', 'NAWABAN_BOARD_PORT', 'BOARD_URL', 'CODEX_HOME']
@@ -199,7 +200,7 @@ async function refuseBeforeAnythingStarts(a: Args): Promise<Checked> {
   if (!orch) throw new Refused('没有活着的编排者收回报', 1, '在本仓库的编排者终端里跑，或给它打上 role=orchestrator 标签')
   const name = a.name ?? (a.to ? a.ref!.toLowerCase() : await firstNameWithNoWorktreeOrBranch(root, a.ref!.toLowerCase()))
   const who = a.ref ?? name
-  if (!WORKER_NAME.test(name)) throw new Refused(`--name 只收 1 到 32 个 a-z 0-9 - _：${name}`, 2)
+  if (!WORKER_NAME.test(a.name ?? a.ref!.toLowerCase())) throw new Refused(`--name 只收 1 到 ${WORKER_NAME_CHARS} 个 a-z 0-9 - _：${a.name ?? a.ref!.toLowerCase()}`, 2)
   const body = task ? await bodyOf(task, root) : ''
   if (task && !saysWhatCountsAsDone(body)) throw new Refused(`${a.ref} 的正文没有完成标准`, 1, `在${issueOf(task) ? ' issue ' : '票'}正文加一节「## 验收」（或 Acceptance criteria、完成标准、完成），下面逐条写怎样算做完`)
   return { as, task, root, orch, name, who, lane: task ? await laneOf(task) : null, body }
@@ -318,11 +319,19 @@ async function refOfBranchElseNull(root: string, branch: string): Promise<string
 
 const worktreePathOf = (root: string, name: string) => `${dirname(root)}/${basename(root)}-${name}`
 
-export const REDISPATCH_SUFFIX = /-r\d+$/
+export const REDISPATCH_SUFFIX = /_r\d+$/
+
+const terminalNameOf = (worker: string) => {
+  const suffix = REDISPATCH_SUFFIX.exec(worker)?.[0] ?? ''
+  return worker.slice(0, worker.length - suffix.length).slice(0, WORKER_NAME_CHARS - suffix.length) + suffix
+}
+
+export const ticketKeyed = (name: string) => resolve(name.toUpperCase()).catch(() => null)
 
 async function firstNameWithNoWorktreeOrBranch(root: string, base: string): Promise<string> {
   for (let n = 1; ; n++) {
-    const name = n === 1 ? base : `${base}-r${n}`
+    const name = n === 1 ? base : `${base}_r${n}`
+    if (n > 1 && (await ticketKeyed(name))) continue
     if (!existsSync(worktreePathOf(root, name)) && !(await refOfBranchElseNull(root, `wt/${name}`))) return name
   }
 }
@@ -546,7 +555,7 @@ export const envReachingThisBoardWithoutToken = () => ENV_NAMING_THIS_BOARD_AND_
 async function startWorkerElseRemoveWorktree(c: Checked, a: Args, wt: Worktree, brief: string): Promise<string> {
   const env = envReachingThisBoardWithoutToken()
   try {
-    const run = await exec('hc', ['run', '--bg', '--outlive-parent', '--json', '--name', c.name, '--cwd', wt.path, ...(env.length ? ['env', ...env] : []), ...WORKER_ARGV[a.agent](a.model, brief, c.task ? workerTitle(c.task.text.split('\n')[0]!, a.ref!, c.lane) : c.name)])
+    const run = await exec('hc', ['run', '--bg', '--outlive-parent', '--json', '--name', terminalNameOf(c.name), '--cwd', wt.path, ...(env.length ? ['env', ...env] : []), ...WORKER_ARGV[a.agent](a.model, brief, c.task ? workerTitle(c.task.text.split('\n')[0]!, a.ref!, c.lane) : c.name)])
     const address = JSON.parse(run.stdout).address
     if (!address) throw new Error(run.stdout)
     return address

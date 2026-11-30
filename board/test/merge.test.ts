@@ -459,11 +459,13 @@ it('keeps a worker given another ticket with --to, unclaimed, and says to claim 
   expect(existsSync(worktree)).toBe(true)
 })
 
-it('finds the ticket of a worker started afresh on it, by its branch wt/<ticket>-r2', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('M-REDO', 't7r', { ...greenCodePr('M-REDO'), title: 'fix', headRefName: 'wt/m-redo-r2' })
+it('finds the ticket of a worker started afresh on it, by its branch wt/<ticket>_r2, not another ticket keyed <ticket>-R2', async () => {
+  const { id, worktree } = await workerOnItsOwnTicket('M-REDO', 't7r', { ...greenCodePr('M-REDO'), title: 'fix', headRefName: 'wt/m-redo_r2' })
+  const other = await newTask('M-REDO-R2', 'm-redo')
   const r = await mergeAsTheWorker('M-REDO', 't7r', worktree)
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect(await stateOf(id)).toBe('completed')
+  expect(await stateOf(other)).not.toBe('completed')
 })
 
 it('refuses merge --wait, as it claims no next ticket to wait for', async () => {
