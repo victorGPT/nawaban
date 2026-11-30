@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 const stampOf = (at: Date) => at.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
 
-export async function backup(dir: string, at = new Date()): Promise<number> {
+export async function copyOfTheBoardIn(dir: string, at = new Date()): Promise<string> {
   const copy = join(dir, 'backups', `local-${stampOf(at)}.db`)
   await mkdir(join(dir, 'backups'), { recursive: true })
   const db = new DatabaseSync(join(dir, 'local.db'), { readOnly: true })
@@ -13,6 +13,10 @@ export async function backup(dir: string, at = new Date()): Promise<number> {
   } finally {
     db.close()
   }
-  process.stdout.write(`✓ 备份到 ${copy}\n`)
+  return copy
+}
+
+export async function backup(dir: string, at?: Date): Promise<number> {
+  process.stdout.write(`✓ 备份到 ${await copyOfTheBoardIn(dir, at)}\n`)
   return 0
 }
