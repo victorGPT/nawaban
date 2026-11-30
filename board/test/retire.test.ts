@@ -51,7 +51,7 @@ else if (verb === 'kill') {
 }
 `
 const LSOF_STAND_IN = '#!/bin/sh\nprintf "p1\\nfcwd\\nn/\\n"\n[ -z "$LSOF_INSIDE" ] || printf "p4242\\nfcwd\\nn%s/sub\\n" "$LSOF_INSIDE"\n'
-const GH_STAND_IN_ANSWERING_THE_MERGED_HEAD = '#!/bin/sh\n[ "$1 $2" = "pr list" ] && case "$4" in ${GH_MERGED_BRANCH:-*}) printf %s "$GH_MERGED_HEAD" ;; esac\nexit 0\n'
+const GH_STAND_IN_ANSWERING_THE_MERGED_HEAD = '#!/bin/sh\n[ "$1 $2 $3 $4" = "pr list --state all" ] && { [ "$GH_PULLS" = unread ] && exit 1; printf %s "${GH_PULLS:-[]}"; exit 0; }\n[ "$1 $2" = "pr list" ] && case "$4" in ${GH_MERGED_BRANCH:-*}) printf %s "$GH_MERGED_HEAD" ;; esac\nexit 0\n'
 
 const git = (cwd: string, ...args: string[]) => exec('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args])
 
@@ -644,3 +644,66 @@ it('folds a long list of what is owed into how many for which reason', async () 
   expect(lines[2]).toMatch(/有没推的提交.* 8/)
   expect(lines[3]).toMatch(/PR 没合.* 3/)
 })
+
+type Unticketed = { path: string; branch: string | null; head: string; pr: number | null; inMain: boolean; dirty: string[]; ignored: string[]; pids: string[]; unmatched: string | null }
+const unticketed = async (extra: Record<string, string> = {}) => {
+  const r = await retire(['--unticketed', '--json'], extra)
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  const listed = JSON.parse(r.stdout).unticketed as Unticketed[]
+  return (path: string) => listed.find((u) => u.path === path)
+}
+const commitIn = async (worktree: string) => {
+  await git(worktree, 'commit', '-q', '--allow-empty', '-m', `work ${Math.random()}`)
+  return (await git(worktree, 'rev-parse', 'HEAD')).stdout.trim()
+}
+
+it('lists every worktree whose ticket it cannot tell by the pull request merged from its head, or by main, and deletes none', async () => {
+  const byPr = await worktreeOf('old-pr')
+  const merged = await commitIn(byPr)
+  const inMain = await worktreeOf('old-main')
+  const never = await worktreeOf('old-never')
+  await commitIn(never)
+  const ahead = await worktreeOf('old-ahead')
+  const mergedBefore = await commitIn(ahead)
+  await commitIn(ahead)
+  const open = await worktreeOf('old-open')
+  const openHead = await commitIn(open)
+  const ticketed = await worktreeOf('old-ticketed')
+  await closed('OLD-TICKETED', 't998')
+  const pulls = [
+    { number: 7, state: 'MERGED', headRefOid: merged, headRefName: 'elsewhere' },
+    { number: 8, state: 'MERGED', headRefOid: mergedBefore, headRefName: 'wt/old-ahead' },
+    { number: 9, state: 'OPEN', headRefOid: openHead, headRefName: 'wt/old-open' },
+  ]
+  const extra = { GH_PULLS: JSON.stringify(pulls) }
+  const of = await unticketed(extra)
+  expect(of(byPr)).toMatchObject({ branch: 'wt/old-pr', head: merged, pr: 7, inMain: false, dirty: [], ignored: [], pids: [], unmatched: null })
+  expect(of(inMain)).toMatchObject({ pr: null, inMain: true, unmatched: null })
+  expect(of(never)).toMatchObject({ pr: null, inMain: false, unmatched: expect.stringContaining('没有从这个分支开的 PR') })
+  expect(of(ahead)).toMatchObject({ pr: null, unmatched: expect.stringContaining('#8') })
+  expect(of(open)).toMatchObject({ pr: null, unmatched: expect.stringContaining('#9') })
+  expect(of(ticketed)).toBeUndefined()
+  const { stdout, hc } = await retire(['--unticketed'], extra)
+  const [matchedPart, unmatchedPart] = stdout.split('对不上')
+  expect(matchedPart).toContain(byPr)
+  expect(matchedPart).toContain(inMain)
+  expect(unmatchedPart).toContain(never)
+  expect(killed(hc)).toEqual([])
+  expect([byPr, inMain, never, ahead, open, ticketed].map((p) => existsSync(p))).toEqual([true, true, true, true, true, true])
+}, 60_000)
+
+it('says of each what would be lost with it: changes, ignored files by name, processes inside, and what it could not read', async () => {
+  const path = await worktreeOf('old-lost')
+  await put(path, { ...KEEPABLE, ...INSTALLED_OR_CACHED, 'new.txt': 'SECRET=2' })
+  const of = await unticketed({ LSOF_INSIDE: path })
+  expect(of(path)).toMatchObject({ dirty: ['new.txt'], pids: ['4242'] })
+  expect(of(path)!.ignored.sort()).toEqual(Object.keys(KEEPABLE).sort())
+  const shown = (await retire(['--unticketed'], { LSOF_INSIDE: path })).stdout
+  expect(shown).toMatch(/\.env/)
+  expect(shown).not.toMatch(/SECRET|node_modules/)
+  const unread = await worktreeOf('old-unread')
+  await commitIn(unread)
+  expect((await unticketed({ GH_PULLS: 'unread' }))(unread)!.unmatched).toContain('读不到')
+  expect((await retire(['--unticketed', '--yes'])).code).toBe(2)
+  expect(existsSync(path)).toBe(true)
+}, 60_000)
