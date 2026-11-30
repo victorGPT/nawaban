@@ -12,7 +12,7 @@ const GENERATION_AT_START = 0
 export class StillReading extends Error {}
 
 type Read = { ok: boolean; value: unknown; at: number; generation: number; beforeThisProcess?: true }
-type Entry = { group: string; again: () => Promise<unknown>; read?: Read; wanted: number; running?: Promise<boolean>; rerun?: boolean }
+type Entry = { group: string; again: () => Promise<unknown>; read?: Read; wanted: number; running?: Promise<boolean>; next?: Promise<boolean> }
 export type Landed = (group: string, changed: boolean) => void
 
 const sameRead = (a: Read | undefined, b: Read) => !!a && a.ok === b.ok && JSON.stringify(a.value) === JSON.stringify(b.value)
@@ -46,40 +46,38 @@ export function keptReads(dir: string, landed: Landed, now = () => Date.now()) {
     }
   }
 
-  function refresh(key: string, e: Entry): Promise<boolean> {
-    if (e.running) {
-      e.rerun = true
-      return e.running
+  async function readNow(key: string, e: Entry): Promise<boolean> {
+    const generation = generationOf(e.group)
+    let read: Read
+    try {
+      read = { ok: true, value: await e.again(), at: now(), generation }
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error
+      read = { ok: false, value: error.message, at: now(), generation }
     }
-    e.running = (async () => {
-      let changed = false
-      do {
-        e.rerun = false
-        const generation = generationOf(e.group)
-        let read: Read
-        try {
-          read = { ok: true, value: await e.again(), at: now(), generation }
-        } catch (error) {
-          if (!(error instanceof Refused)) {
-            if (changed) return changed
-            throw error
-          }
-          read = { ok: false, value: error.message, at: now(), generation }
-        }
-        const differs = !sameRead(e.read, read)
-        e.read = read
-        if (differs) {
-          changed = true
-          void keepOnDisk(key, read)
-        }
-      } while (e.rerun)
-      return changed
-    })().finally(() => (e.running = undefined))
+    const changed = !sameRead(e.read, read)
+    e.read = read
+    if (changed) void keepOnDisk(key, read)
+    return changed
+  }
+
+  function start(key: string, e: Entry): Promise<boolean> {
+    e.running = readNow(key, e).finally(() => (e.running = undefined))
     return e.running
   }
 
+  function oneReadBegunAfterThisAsk(key: string, e: Entry): Promise<boolean> {
+    if (e.next) return e.next
+    if (!e.running) return start(key, e)
+    e.next = e.running.catch(() => {}).then(() => {
+      e.next = undefined
+      return start(key, e)
+    })
+    return e.next
+  }
+
   const inTheBackground = (key: string, e: Entry) =>
-    refresh(key, e).then(
+    oneReadBegunAfterThisAsk(key, e).then(
       (changed) => landed(e.group, changed),
       (error) => {
         console.error(`reading ${key} failed:`, error)
@@ -102,7 +100,7 @@ export function keptReads(dir: string, landed: Landed, now = () => Date.now()) {
       e.wanted = now()
       e.read ??= await keptOnDiskAsStale(key)
       const localWorkCanAnswerNow = local && (!e.read || movedSinceRead(e))
-      if (localWorkCanAnswerNow) await refresh(key, e)
+      if (localWorkCanAnswerNow) await oneReadBegunAfterThisAsk(key, e)
       else if (!e.read) {
         void inTheBackground(key, e)
         throw new StillReading(key)
@@ -111,7 +109,7 @@ export function keptReads(dir: string, landed: Landed, now = () => Date.now()) {
     },
     moved(group: string) {
       generations.set(group, generationOf(group) + 1)
-      for (const [key, e] of entries) if (now() - e.wanted >= STILL_WANTED_FOR_MS && !e.running) entries.delete(key)
+      for (const [key, e] of entries) if (now() - e.wanted >= STILL_WANTED_FOR_MS && !e.running && !e.next) entries.delete(key)
     },
   }
 }

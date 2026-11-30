@@ -94,6 +94,29 @@ it('does not read again and again when a stale read keeps failing', async () => 
   expect(attempts).toBe(1)
 })
 
+it('answers a reader after at most the read it found running and one more, however often the board moves and is read meanwhile', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nawaban-kept-'))
+  const reads: ((value: string) => void)[] = []
+  const kept = keptReads(dir, nothingLanded)
+  const read = () => kept.read('views', 'board', () => new Promise<string>((done) => reads.push(done)), { local: true })
+  const someoneMovesAndReads = async () => {
+    kept.moved('views')
+    void read()
+    await new Promise((r) => setTimeout(r, 5))
+  }
+  void read()
+  await new Promise((r) => setTimeout(r, 5))
+  kept.moved('views')
+  let waited: string | undefined
+  void read().then((value) => (waited = value))
+  for (let n = 1; n <= 2; n++) {
+    await someoneMovesAndReads()
+    reads.shift()!(`read ${n}`)
+    await new Promise((r) => setTimeout(r, 5))
+  }
+  expect(waited).toBe('read 2')
+})
+
 it('does not read what nobody asked for again when the board moves, and answers the next read with the moved board', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'nawaban-kept-'))
   let reads = 0
