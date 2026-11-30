@@ -249,3 +249,13 @@ it('keeps a worktree that turned dirty while its window closed', async () => {
   expect(r.code).toBe(1)
   expect(existsSync(join(cwd, 'late.txt'))).toBe(true)
 })
+
+it('waits no longer than it was told for all the windows together, not that long for each', async () => {
+  for (const address of ['t91', 't92', 't93']) await worker(address, `busy-${address}`, { status: { state: 'working' } })
+  const started = Date.now()
+  const r = await retire(['--wait', '4s'])
+  const waited = Date.now() - started
+  expect(r.stdout).toMatch(/不收 3 个/)
+  expect(waited).toBeGreaterThanOrEqual(4_000)
+  expect(waited).toBeLessThan(10_000)
+})

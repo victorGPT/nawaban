@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { block, BoardError, type board, type MessageView } from '@vercel/board'
+import { requestsLetInBetweenStretches } from './turns.ts'
 
 type Person = ReturnType<typeof board>
 export type KnownIssue = { number: number; title?: string; state_reason?: string | null; reopens?: number }
@@ -174,9 +175,12 @@ function declarationSaidOnGithub(said: string, change: unknown) {
 const DECLARES_WHAT_GITHUB_SAID_IN = 'github-impact-of'
 const declarationIdOf = (githubReply: MessageView, made: number) => 'github-impact-' + createHash('sha256').update(`${githubReply.id}\0${made}`).digest('hex').slice(0, 32)
 
+export const repliesIn = async (person: Pick<Person, 'thread'>, threads: MessageView[]) =>
+  (await Promise.all(threads.map((m) => person.thread(m.id)))).flatMap((t) => t.replies)
+
 export async function repliesOnTheIssue(person: Pick<Person, 'tasks' | 'thread'>, channel: string, root: MessageView) {
   const reopened = (await person.tasks.list({ channel, state: 'all', label: { 'issue-root': root.id } })).tasks.map((t) => t.message)
-  return (await Promise.all([root, ...reopened].map((m) => person.thread(m.id)))).flatMap((t) => t.replies)
+  return repliesIn(person, [root, ...reopened])
 }
 
 const impactSaidIn = (githubReply: MessageView) => {
@@ -239,7 +243,9 @@ export async function openIssuesWithoutAnOpenTask(person: Person, channel: strin
 
 export async function settleIssueTasks(person: Person, channel: string, repo: string, known: KnownIssue[], editRoot: EditRoot = (root, text) => person.edit(root.id, text)) {
   const failed: string[] = []
+  const letRequestsIn = requestsLetInBetweenStretches()
   for (const issue of known) {
+    await letRequestsIn()
     try {
       const root = await nativeRoot(person, channel, `${repo}#${issue.number}`)
       if (root) await settleRoot(person, root, issue, editRoot)
