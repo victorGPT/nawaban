@@ -1,6 +1,6 @@
 import { createServer } from 'node:net'
 import { execFile } from 'node:child_process'
-import { mkdtemp } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo, Socket } from 'node:net'
@@ -8,6 +8,7 @@ import { beforeEach, expect, it } from 'vitest'
 import { board } from '@vercel/board'
 import { local } from '@vercel/board/backend-local'
 import { registerSchemas } from '../src/schemas.ts'
+import { listen, site, verifier } from '../src/server.ts'
 import { boardData, tasksOf } from '../src/views.ts'
 
 const CLI = new URL('../src/cli.ts', import.meta.url).pathname
@@ -83,4 +84,43 @@ it('ends a background hook on its own when the board takes the connection and ne
   for (const socket of held) socket.destroy()
   stalled.close()
   expect(onItsOwn).toEqual([true, true])
+})
+
+const REQUESTS_ONE_COMMAND_MAY_MAKE = 20
+const OPEN_TICKETS = 120
+
+it('answers json, status and retire from one read of the kept board, however many tickets are open', { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nawaban-kept-cli-'))
+  await writeFile(join(dir, 'web-token'), 'web-secret\n')
+  let handler: ReturnType<typeof site>
+  const asked: string[] = []
+  let open = 0
+  let mostOpen = 0
+  const server = await listen(async (request) => {
+    asked.push(new URL(request.url).pathname)
+    mostOpen = Math.max(mostOpen, ++open)
+    return handler(request).finally(() => open--)
+  }, 0)
+  const port = (server.address() as AddressInfo).port
+  const url = `http://127.0.0.1:${port}/api/board`
+  const kept = board({ backend: local({ memory: true }), authenticate: verifier('t', 'victor'), url })
+  await registerSchemas(kept)
+  for (let n = 0; n < OPEN_TICKETS; n++) await kept.tasks.create('proj', { text: `第 ${n} 张`, labels: { key: `K-${n}` } })
+  handler = site(kept, { dir, webToken: 'web-secret', boardToken: 't', port })
+  const bin = join(dir, 'bin')
+  await mkdir(bin)
+  await writeFile(join(bin, 'hc'), '#!/bin/sh\necho \'{"terminals":[]}\'\n')
+  await chmod(join(bin, 'hc'), 0o755)
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, BOARD_URL: url, BOARD_TOKEN: 't', NAWABAN_BOARD_DIR: dir, CLAUDE_CODE_SESSION_ID: 'aaaa1111-0000-0000-0000-000000000000' }
+  const ran = (...argv: string[]) => new Promise<{ code: number; out: string }>((done) => execFile('node', [CLI, ...argv], { env }, (error, out, err) => done({ code: error ? Number(error.code) : 0, out: out + err })))
+  for (const argv of [['json', 'board', '--project', 'proj'], ['status', '--project', 'proj'], ['retire']]) {
+    asked.length = 0
+    mostOpen = 0
+    const r = await ran(...argv)
+    expect([argv[0], r.code], r.out).toEqual([argv[0], 0])
+    expect(asked.length, argv.join(' ')).toBeLessThan(REQUESTS_ONE_COMMAND_MAY_MAKE)
+    expect(mostOpen, argv.join(' ')).toBeLessThan(REQUESTS_ONE_COMMAND_MAY_MAKE)
+  }
+  expect(JSON.parse((await ran('json', 'board', '--project', 'proj')).out).columns[0].tasks).toHaveLength(OPEN_TICKETS)
+  server.close()
 })
