@@ -5,6 +5,8 @@ import type { LampTone } from '../components/Lamp'
 import { Device } from '../components/Device'
 import { EmptyLine } from '../components/EmptyLine'
 import { PageHead } from '../components/PageHead'
+import { Reading } from '../components/Reading'
+import type { Failure } from '../trouble'
 import { ProjectPicker } from '../components/ProjectPicker'
 import { TaskBoard } from '../components/TaskBoard'
 import { TaskCard } from '../components/TaskCard'
@@ -13,9 +15,9 @@ import { TaskColumn } from '../components/TaskColumn'
 const W = WINDOW_WORDS.zh
 const COLUMN_LAMPS: Record<Group, LampTone> = { todo: 'off', working: 'working', stopped: 'stopped', done: 'done' }
 
-export function TasksPage(props: { project: string; projects: string[]; onPick: (name: string) => void; changes: number }) {
+export function TasksPage(props: { project: string; projects: string[]; onPick: (name: string) => void; changes: number; onRetry: () => void }) {
   const [board, setBoard] = createSignal<{ of: string; board: Board } | null>(null)
-  const [failure, setFailure] = createSignal('')
+  const [failure, setFailure] = createSignal<Failure | null>(null)
   const [doneShownAll, setDoneShownAll] = createSignal(false)
   let reads = 0
   createEffect(
@@ -23,8 +25,8 @@ export function TasksPage(props: { project: string; projects: string[]; onPick: 
     ({ p }) => {
       const mine = ++reads
       read<Board>('board' + inProject(p)).then(
-        (b) => mine === reads && (setBoard({ of: p, board: b }), setFailure('')),
-        (e: Error) => mine === reads && setFailure(e.message),
+        (b) => mine === reads && (setBoard({ of: p, board: b }), setFailure(null)),
+        (e: Failure) => mine === reads && setFailure(e),
       )
     },
   )
@@ -36,7 +38,7 @@ export function TasksPage(props: { project: string; projects: string[]; onPick: 
       <PageHead title="任务" meta={summaryOf(shown(), now()) || null}>
         <ProjectPicker value={props.project} choices={props.projects} onPick={props.onPick} />
       </PageHead>
-      <Show when={shown()} fallback={<EmptyLine error={!!failure()}>{failure() || W.loading}</EmptyLine>}>
+      <Show when={shown()} fallback={<Reading failure={failure()} onRetry={props.onRetry} />}>
         <TaskBoard>
           <For each={columns()}>
             {(c) => (

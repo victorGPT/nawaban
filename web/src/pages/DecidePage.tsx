@@ -14,6 +14,8 @@ import { InboxList } from '../components/InboxList'
 import { InboxRow } from '../components/InboxRow'
 import { ListPane } from '../components/ListPane'
 import { PageHead } from '../components/PageHead'
+import { Reading } from '../components/Reading'
+import { troubleOf, type Failure } from '../trouble'
 import { ProjectPicker } from '../components/ProjectPicker'
 import { Prose } from '../components/Prose'
 import { Question } from '../components/Question'
@@ -22,7 +24,7 @@ import { Recommendation } from '../components/Recommendation'
 import { StatusLine } from '../components/StatusLine'
 import { TextField } from '../components/TextField'
 
-type ProjectRead = { name: string; at: number; board: WaitingBoard | null; failure: string; okr: WaitingOkr | null; answers: WebAnswer[]; details: Record<string, Detail> }
+type ProjectRead = { name: string; at: number; board: WaitingBoard | null; failure: string; refused: Failure | null; okr: WaitingOkr | null; answers: WebAnswer[]; details: Record<string, Detail> }
 
 const NARROW = '(max-width: 760px)'
 const NO_CARD_KR = /^\s*无/
@@ -30,13 +32,13 @@ const NO_CARD_KR = /^\s*无/
 async function readProject(name: string): Promise<ProjectRead> {
   const q = inProject(name)
   const [board, okr, answers] = await Promise.all([
-    read<WaitingBoard>('board' + q).then((b) => [b, ''] as const, (e: Error) => [null, name + '：' + e.message] as const),
+    read<WaitingBoard>('board' + q).then((b) => [b, null] as const, (e: Failure) => [null, e] as const),
     read<WaitingOkr>('okr' + q).catch(() => null),
     read<{ answers: WebAnswer[] }>('answers' + q).then((b) => b.answers, () => [] as WebAnswer[]),
   ])
   const held = waitingItems([{ name, board: board[0], okr: null, asked: {} }])
   const fetched = await Promise.all(held.map((w) => read<Detail>('task/' + encodeURIComponent(w.id) + q).then((d) => [w.id, d] as const, () => null)))
-  return { name, at: nowInSeconds(), board: board[0], failure: board[1], okr, answers, details: Object.fromEntries(fetched.filter((x) => x !== null)) }
+  return { name, at: nowInSeconds(), board: board[0], failure: board[1] ? name + '：' + board[1].message : '', refused: board[1], okr, answers, details: Object.fromEntries(fetched.filter((x) => x !== null)) }
 }
 
 export function DecidePage(props: { projects: string[]; changes: number }) {
@@ -79,6 +81,14 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
       pending: props.projects.filter((name) => !reads()[name]),
     }
   })
+  const nothingButRefusals = () => {
+    const present = props.projects.map((name) => reads()[name]).filter((r): r is ProjectRead => !!r)
+    return present.length === props.projects.length && present.every((p) => troubleOf(p.refused, false)) ? (present[0]?.refused ?? null) : null
+  }
+  const readAgainWithoutAwaitingTheLast = () => {
+    inFlight = false
+    readOnceAtATimeKeepingOnlyTheLatestAsk(props.projects)
+  }
   const items = createMemo(() => inScope(reading()?.items ?? [], scope()))
   const stillReading = () => {
     const pending = (reading()?.pending ?? []).filter((name) => scope() === ALL_PROJECTS || name === scope())
@@ -96,7 +106,7 @@ export function DecidePage(props: { projects: string[]; changes: number }) {
   const picker = () => <ProjectPicker value={scope()} choices={projectChoices(props.projects, true)} onPick={setScope} />
   return (
     <Device label="待决" layout="split" detail={detailOpen()}>
-      <Show when={reading()} fallback={<EmptyLine>读取中…</EmptyLine>}>
+      <Show when={reading() && !nothingButRefusals()} fallback={<Reading failure={nothingButRefusals()} onRetry={readAgainWithoutAwaitingTheLast} />}>
         <Show
           when={items().length}
           fallback={

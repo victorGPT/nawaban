@@ -1,27 +1,29 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { inProject, read } from '../api'
-import { OKR_WORDS, okrReadingOfFailure, okrView, WINDOW_WORDS, type KrRow } from '../logic'
+import { OKR_WORDS, okrReadingOfFailure, okrView, type KrRow } from '../logic'
 import type { KrFace } from '../components/KrRow'
 import { Device } from '../components/Device'
 import { EmptyLine } from '../components/EmptyLine'
 import { ObjectivePanel } from '../components/ObjectivePanel'
 import { PageHead } from '../components/PageHead'
+import { Reading } from '../components/Reading'
+import type { Failure } from '../trouble'
 import { ProjectPicker } from '../components/ProjectPicker'
 
 const O = OKR_WORDS.zh
 
 const faceOf = (k: KrRow): KrFace => ({ name: k.name, status: k.status, reading: k.measured ? k.value : O.status[k.status], measured: k.measured, target: k.target, gap: k.gap })
 
-export function OkrPage(props: { project: string; projects: string[]; onPick: (name: string) => void; changes: number }) {
-  const [okr, setOkr] = createSignal<{ of: string; reading: unknown; failure: string } | null>(null)
+export function OkrPage(props: { project: string; projects: string[]; onPick: (name: string) => void; changes: number; onRetry: () => void }) {
+  const [okr, setOkr] = createSignal<{ of: string; reading: unknown; failure: Failure | null } | null>(null)
   let reads = 0
   createEffect(
     () => ({ p: props.project, n: props.changes }),
     ({ p }) => {
       const mine = ++reads
       read('okr' + inProject(p)).then(
-        (x) => mine === reads && setOkr({ of: p, reading: x, failure: '' }),
-        (e: Error) => mine === reads && setOkr({ of: p, reading: okrReadingOfFailure(e), failure: okrReadingOfFailure(e) ? '' : e.message }),
+        (x) => mine === reads && setOkr({ of: p, reading: x, failure: null }),
+        (e: Failure) => mine === reads && setOkr({ of: p, reading: okrReadingOfFailure(e), failure: okrReadingOfFailure(e) ? null : e }),
       )
     },
   )
@@ -35,8 +37,8 @@ export function OkrPage(props: { project: string; projects: string[]; onPick: (n
       >
         <ProjectPicker value={props.project} choices={props.projects} onPick={props.onPick} />
       </PageHead>
-      <Show when={shown()} fallback={<EmptyLine>{WINDOW_WORDS.zh.loading}</EmptyLine>}>
-        <Show when={!shown()!.failure} fallback={<EmptyLine error>{shown()!.failure}</EmptyLine>}>
+      <Show when={shown()} fallback={<Reading onRetry={props.onRetry} />}>
+        <Show when={!shown()!.failure} fallback={<Reading failure={shown()!.failure} onRetry={props.onRetry} />}>
           <Show when={view()} fallback={<EmptyLine>{O.noObjective}</EmptyLine>}>
             {(v) => (
               <For each={v().objectives}>
