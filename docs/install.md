@@ -16,7 +16,7 @@ git clone https://github.com/victorGPT/nawaban ~/.nawaban/plugin && ~/.nawaban/p
 ### First use
 
 1. In your project, start a Claude Code session and type `/nawaban:orchestrator`. Do it again after a new session or `/clear`.
-2. Run `nawaban web` to open the page with its token. On `401`, run it again.
+2. Open `http://127.0.0.1:4100/`.
 
 ## With Herdr
 
@@ -116,12 +116,12 @@ To dock the panel instead, add a block `{ "id": "nawaban", "type": "block", "hid
 
 ## Web page
 
-`nawaban serve` serves the page at `http://127.0.0.1:4100/`, and `nawaban web` opens it with the token from `~/.nawaban/board/web-token`. After a pull that changes `web/`, run `pnpm --dir ~/nawaban/web install --frozen-lockfile && pnpm --dir ~/nawaban/web build`.
+`nawaban serve` serves the page at `http://127.0.0.1:4100/`, with no key: any program on this machine can use it. After a pull that changes `web/`, run `pnpm --dir ~/nawaban/web install --frozen-lockfile && pnpm --dir ~/nawaban/web build`.
 
 ### From your phone over Tailscale
 
 1. Run `tailscale serve --bg 4100`. It prints a host such as `mymac.tail0000.ts.net`.
 2. Write the host without `https://` into `~/.nawaban/board/tailnet` and restart the board.
-3. Run `nawaban web --tailnet` and open its link on your device. Keep the link private.
+3. Open what `nawaban web --tailnet` prints. Any device in your tailnet can use it; funnel is refused.
 
 To turn it off, run `tailscale serve --https=443 off`, delete `~/.nawaban/board/tailnet`, and restart the board.

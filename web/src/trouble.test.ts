@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { read } from './api'
 import { troubleOf } from './trouble'
 
@@ -6,7 +6,6 @@ const boardAnswers = (...answers: (() => Response | Promise<never>)[]) => vi.stu
 const failureOf = (asked: Promise<unknown>) => asked.then(() => null, (e: Error) => e)
 const failsToConnect = () => Promise.reject(new TypeError('Failed to fetch'))
 
-beforeEach(() => void vi.stubGlobal('sessionStorage', { getItem: () => null }))
 afterEach(() => void vi.unstubAllGlobals())
 
 describe('what the page says while the board gives it nothing to show', () => {
@@ -32,10 +31,9 @@ describe('what the page says while the board gives it nothing to show', () => {
     expect(troubleOf(await failureOf(read('projects')), false)).not.toBeNull()
     expect(troubleOf(await failureOf(read('projects')), false)).toBeNull()
   })
-  it('leaves a missing key and a refusal of this one request to their own words', async () => {
-    boardAnswers(() => Response.json({ error: 'x' }, { status: 401 }), () => Response.json({ error: '没有这张票' }, { status: 400 }))
-    const [noKey, refused] = [await failureOf(read('projects')), await failureOf(read('task/X'))]
-    expect([noKey!.message, troubleOf(noKey, false)]).toEqual(['用 nawaban web 打开这一页', null])
+  it('leaves a refusal of this one request to its own words', async () => {
+    boardAnswers(() => Response.json({ error: '没有这张票' }, { status: 400 }))
+    const refused = await failureOf(read('task/X'))
     expect([refused!.message, troubleOf(refused, true)]).toEqual(['没有这张票', null])
   })
 })

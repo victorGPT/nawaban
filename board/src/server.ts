@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
 import { Readable } from 'node:stream'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -41,10 +40,11 @@ const SEGMENT = '[^/]+'
 const NATIVE_GETS_THAT_ONLY_READ = new RegExp(
   `^(?:/|/me|/channels|/actors|/messages|/messages/${SEGMENT}(?:/sync)?|/threads|/links|/schedules|/tasks|/tasks/batch/${SEGMENT}|/grants|/grants/explain|/schemas|/schemas/${SEGMENT}|/posts/${SEGMENT}|/inbox/${SEGMENT}|/sync/threads/${SEGMENT}|/sync/find|/sync/copies|/events|/avatars/${SEGMENT}|/attachments/${SEGMENT}|/openapi\\.json|/watchers)$`,
 )
-const WEB_TOKEN_COOKIE = 'nawaban-web-token'
 const READS = new Set(['GET', 'HEAD'])
+const ASKED_BY_NO_OTHER_SITE = new Set(['same-origin', 'none'])
 const WRITE_BODY_MAX_BYTES = 16 * 1024
 const PROXY_HEADERS = /^(?:x-forwarded-.*|forwarded|x-real-ip)$/
+const NEVER_INSIDE_ANOTHER_SITES_FRAME = "frame-ancestors 'none'"
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -158,7 +158,8 @@ function sentByTailscaleServeForThisHost(request: Request, tailnet: string | und
     said('x-forwarded-proto') === 'https' &&
     TAILNET_ADDRESS.test(said('x-forwarded-for') ?? '') &&
     !request.headers.has('forwarded') &&
-    !request.headers.has('x-real-ip')
+    !request.headers.has('x-real-ip') &&
+    !request.headers.has('tailscale-funnel-request')
   )
 }
 
@@ -170,14 +171,9 @@ function fromThisMachineOrTheTailnetElseRefusal(request: Request, port: number, 
   return null
 }
 
-const bearerOf = (request: Request) => request.headers.get('authorization')?.replace(/^Bearer /, '') ?? ''
-const webTokenCookieOf = (request: Request) =>
-  request.headers.get('cookie')?.split(/;\s*/).find((c) => c.startsWith(WEB_TOKEN_COOKIE + '='))?.slice(WEB_TOKEN_COOKIE.length + 1) ?? ''
-
-function holdsTheWebTokenElseRefusal(presented: string, want: Buffer) {
-  const got = Buffer.from(presented)
-  if (got.length !== want.length || !timingSafeEqual(got, want)) return refuse(401, 'open the page with nawaban web')
-  return null
+function notFromAnotherSitesPageElseRefusal(request: Request) {
+  const site = request.headers.get('sec-fetch-site')
+  return site === null || ASKED_BY_NO_OTHER_SITE.has(site) ? null : refuse(403, 'another site')
 }
 
 function writesOnlyFromThePagesOwnOriginElseRefusal(request: Request, tailnet: string | undefined) {
@@ -347,7 +343,7 @@ async function builtFile(pathname: string, dist: string) {
   }
   if (!path.startsWith(resolve(dist) + sep)) return refuse(404, 'not found')
   try {
-    return new Response(await readFile(path), { headers: { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' } })
+    return new Response(await readFile(path), { headers: { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'content-security-policy': NEVER_INSIDE_ANOTHER_SITES_FRAME } })
   } catch {
     return pathname === '/' ? howToBuild() : refuse(404, 'not found')
   }
@@ -355,9 +351,8 @@ async function builtFile(pathname: string, dist: string) {
 
 export function site(
   team: Team,
-  { dir, webToken, boardToken, port, dist = BUILT_PAGE, tailnet, pullStateOf = noPullStates }: { dir: string; webToken: string; boardToken: string; port: number; dist?: string; tailnet?: string; pullStateOf?: PullStateOf },
+  { dir, boardToken, port, dist = BUILT_PAGE, tailnet, pullStateOf = noPullStates }: { dir: string; boardToken: string; port: number; dist?: string; tailnet?: string; pullStateOf?: PullStateOf },
 ) {
-  const want = Buffer.from(webToken)
   const viewsChanged = new EventTarget()
   const tellThePage = () => void viewsChanged.dispatchEvent(new Event(CHANGED))
   const movedThenTell = () => {
@@ -388,7 +383,6 @@ export function site(
     if (apiPath !== null && !NATIVE_GETS_THAT_ONLY_READ.test(apiPath)) return refuse(405, 'the inspector here is read-only: this read changes state')
     return inspect(request)
   }
-  const theInspectorOpensForWhoeverTheApiAnswered = `${WEB_TOKEN_COOKIE}=${webToken}; Path=${INSPECTOR}; HttpOnly; SameSite=Strict`
   return async (request: Request): Promise<Response> => {
     const { pathname, searchParams } = new URL(request.url)
     if (pathname === '/api/board' || pathname.startsWith('/api/board/')) {
@@ -397,22 +391,19 @@ export function site(
     }
     const isApi = pathname.startsWith(API)
     const isInspector = pathname === INSPECTOR || pathname.startsWith(INSPECTOR + '/')
-    const presented = isApi ? bearerOf(request) : isInspector ? webTokenCookieOf(request) : null
     const refusal =
       fromThisMachineOrTheTailnetElseRefusal(request, port, tailnet) ??
-      (presented !== null ? (holdsTheWebTokenElseRefusal(presented, want) ?? writesOnlyFromThePagesOwnOriginElseRefusal(request, tailnet)) : null)
+      (isApi || isInspector ? (notFromAnotherSitesPageElseRefusal(request) ?? writesOnlyFromThePagesOwnOriginElseRefusal(request, tailnet)) : null)
     if (refusal) return refusal
     if (isInspector) return inspectReadOnly(request, pathname)
     if (!isApi) return READS.has(request.method) ? builtFile(pathname, dist) : refuse(405, 'read-only')
     const path = pathname.slice(API.length)
     try {
-      const answered = await (!READS.has(request.method)
+      return await (!READS.has(request.method)
         ? write(team, dir, asThisPerson, path, searchParams, request).finally(() => movedThenTell())
         : path === 'changes'
           ? changes(request.signal, viewsChanged)
           : keptView(path, searchParams))
-      answered.headers.append('set-cookie', theInspectorOpensForWhoeverTheApiAnswered)
-      return answered
     } catch (error) {
       if (error instanceof Refused) return refuse(400, error.message)
       if (error instanceof StillReading) return refuse(503, '还在从 GitHub 读，读到了页面会自己刷新')
@@ -421,20 +412,8 @@ export function site(
   }
 }
 
-export const pageUrl = (port: number, webToken: string) => `http://127.0.0.1:${port}/#k=${webToken}`
-
-const openInBrowser = (url: string) =>
-  new Promise<void>((done, fail) => execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], (error) => (error ? fail(error) : done())))
-
-export async function web(dir = DIR, port = PORT, open = openInBrowser): Promise<number> {
-  const secret = await token(dir, WEB_TOKEN)
-  try {
-    await open(pageUrl(port, secret))
-  } catch {
-    process.stderr.write(`打不开浏览器:自己打开 http://127.0.0.1:${port}/#k=<${join(dir, WEB_TOKEN).replace(homedir(), '~')} 的内容>\n`)
-    return 1
-  }
-  process.stdout.write(`在浏览器打开了 http://127.0.0.1:${port}/\n`)
+export async function web(port = PORT): Promise<number> {
+  process.stdout.write(`http://127.0.0.1:${port}/\n`)
   return 0
 }
 
@@ -444,9 +423,11 @@ export async function webOverTailnet(dir = DIR): Promise<number> {
     process.stderr.write(`没开 tailnet:把 tailscale 给这台机器的主机名写进 ${join(dir, TAILNET_HOST_FILE).replace(homedir(), '~')}，重启 nawaban serve，见 docs/install.md\n`)
     return 1
   }
-  process.stdout.write(`https://${host}/#k=${await token(dir, WEB_TOKEN)}\n`)
+  process.stdout.write(`https://${host}/\n`)
   return 0
 }
+
+const tellTheCliAServeAnswersHere = (dir: string) => token(dir, WEB_TOKEN)
 
 export async function serve(dir = DIR, port = PORT) {
   const url = urlFor(port)
@@ -471,7 +452,8 @@ export async function serve(dir = DIR, port = PORT) {
     pushForever(team, dir, pushed, posterFor, (line) => console.error(line))
   }
   patrolForever(team, dir, url, (line) => console.error(line))
-  const server = await listen(site(team, { dir, webToken: await token(dir, WEB_TOKEN), boardToken: await token(dir), port, tailnet, pullStateOf: pullStateFromGitHub }), port)
+  await tellTheCliAServeAnswersHere(dir)
+  const server = await listen(site(team, { dir, boardToken: await token(dir), port, tailnet, pullStateOf: pullStateFromGitHub }), port)
   const tailnetPage = tailnet ? ` and https://${tailnet}/ through tailscale serve` : ''
   console.log(`serving the board at ${url} and its page at http://127.0.0.1:${port}/${tailnetPage}, its log in ${dir.replace(homedir(), '~')}`)
   return server

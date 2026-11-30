@@ -9,7 +9,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { board } from '@vercel/board'
 import { local } from '@vercel/board/backend-local'
 import { createApp } from '@vercel/board/cli'
-import { listen, pageUrl, site, tailnetHost, token, verifier, web, webOverTailnet } from '../src/server.ts'
+import { listen, site, tailnetHost, token, verifier, web, webOverTailnet } from '../src/server.ts'
 import { inboxChannel, inboxItemText, openInboxItems } from '../src/page.ts'
 import { registerSchemas } from '../src/schemas.ts'
 import { run } from '../src/tasks.ts'
@@ -17,7 +17,6 @@ import { event } from '../src/events.ts'
 import { boardData, taskDetail } from '../src/views.ts'
 
 const SECRET = 'board-secret'
-const WEB_SECRET = 'web-secret'
 let team: ReturnType<typeof board>
 let handler: (request: Request) => Promise<Response>
 let server: Awaited<ReturnType<typeof listen>>
@@ -37,18 +36,18 @@ beforeAll(async () => {
   await writeFile(join(dist, 'index.html'), '<div id="root"></div>')
   await writeFile(join(dist, 'assets', 'page.js'), 'export {}')
   await writeFile(join(dir, 'secret.txt'), 'outside the page')
-  handler = site(team, { dir, webToken: WEB_SECRET, boardToken: SECRET, port, dist })
+  handler = site(team, { dir, boardToken: SECRET, port, dist })
 })
 afterAll(() => server.close())
 
-type Sent = { status: number; type: string; body: string; cookie: string; location: string }
+type Sent = { status: number; type: string; body: string; cookie: string; location: string; framed: string }
 
 function send(path: string, { method = 'GET', headers = {} as Record<string, string>, raw = false, body = '' } = {}): Promise<Sent> {
-  const withPageDefaults = raw ? headers : { host: `127.0.0.1:${port}`, authorization: `Bearer ${WEB_SECRET}`, ...headers }
+  const withPageDefaults = raw ? headers : { host: `127.0.0.1:${port}`, ...headers }
   return new Promise((done, fail) => {
     const req = http({ host: '127.0.0.1', port, path, method, headers: withPageDefaults, setHost: false }, (res) => {
       let body = ''
-      res.setEncoding('utf8').on('data', (c) => (body += c)).on('end', () => done({ status: res.statusCode!, type: String(res.headers['content-type']), body, cookie: String(res.headers['set-cookie'] ?? ''), location: String(res.headers.location ?? '') }))
+      res.setEncoding('utf8').on('data', (c) => (body += c)).on('end', () => done({ status: res.statusCode!, type: String(res.headers['content-type']), body, cookie: String(res.headers['set-cookie'] ?? ''), location: String(res.headers.location ?? ''), framed: String(res.headers['content-security-policy'] ?? '') }))
     })
     req.on('error', fail).end(body)
   })
@@ -91,33 +90,30 @@ it('answers the views with the JSON nawaban json prints, read through the board 
   expect(JSON.parse((await send('/api/nawaban/projects')).body).projects).toEqual([{ name: 'nawaban', open: 2, total: 2, waiting: 0 }])
 })
 
-it('opens the board\'s own inspector at /board only for whoever the web token let read the API, and names each ticket\'s thread there', async () => {
+it('opens the board\'s own inspector at /board to this machine without a key, read-only, and names each ticket\'s thread there', async () => {
   await create('create', 'INSPECT', '--priority', 'P2', '--title', '看原始记录', '--project', 'nawaban')
   const read = await send('/api/nawaban/task/INSPECT')
   const { thread } = JSON.parse(read.body)
-  const cookie = read.cookie.split(';')[0]!
-  expect(read.cookie).toBe(`nawaban-web-token=${WEB_SECRET}; Path=/board; HttpOnly; SameSite=Strict`)
+  expect(read.cookie).toBe('')
   const page = { 'x-inspect-token': 'page', 'sec-fetch-site': 'same-origin' }
   for (const path of ['/board', '/board/tasks', '/board/app.js', `/board/board/messages/${thread}`]) {
-    expect((await send(path, { headers: page })).status).toBe(401)
-    expect((await send(path, { headers: { ...page, cookie: 'nawaban-web-token=wrong' } })).status).toBe(401)
-    expect((await send(path, { headers: { ...page, cookie, host: 'evil.example' } })).status).toBe(421)
-    expect((await send(path, { headers: { ...page, cookie } })).status).toBe(path === '/board' ? 302 : 200)
+    expect((await send(path, { headers: { ...page, host: 'evil.example' } })).status).toBe(421)
+    expect((await send(path, { headers: page })).status).toBe(path === '/board' ? 302 : 200)
   }
-  expect((await send('/board', { headers: { cookie } })).location).toBe('/board/tasks')
-  expect((await send('/board/tasks', { headers: { cookie } })).type).toContain('text/html')
-  expect(JSON.parse((await send(`/board/board/messages/${thread}`, { headers: { ...page, cookie } })).body).message).toMatchObject({ id: thread, labels: { key: 'INSPECT' } })
-  const post = { method: 'POST', body: '{}', headers: { ...page, cookie, 'x-board-profile': 'ada', 'content-type': 'application/json' } }
+  expect((await send('/board', {})).location).toBe('/board/tasks')
+  expect((await send('/board/tasks', {})).type).toContain('text/html')
+  expect(JSON.parse((await send(`/board/board/messages/${thread}`, { headers: page })).body).message).toMatchObject({ id: thread, labels: { key: 'INSPECT' } })
+  const post = { method: 'POST', body: '{}', headers: { ...page, 'x-board-profile': 'ada', 'content-type': 'application/json' } }
   expect((await send(`/board/board/threads/${thread}/replies`, post)).status).toBe(403)
   expect((await send(`/board/board/threads/${thread}/replies`, { ...post, headers: { ...post.headers, origin: 'http://evil.example' } })).status).toBe(403)
   const ownOrigin = { ...post, headers: { ...post.headers, origin: `http://127.0.0.1:${port}` } }
   expect((await send(`/board/board/tasks/${thread}/cancel`, ownOrigin)).status).toBe(405)
   expect((await team.thread(thread)).message.task?.state).toBe('ready')
   await team.request('/inbox/held', { method: 'POST', headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode(JSON.stringify({ events: [{ id: 'e1', event: { kind: 'deleted', channel: 'held:c', thread: 'held:t', subthread: null, message: 'm1' }, raw: {} }] })) })
-  expect((await send('/board/board/inbox/held/next', { headers: { ...page, cookie } })).status).toBe(405)
+  expect((await send('/board/board/inbox/held/next', { headers: page })).status).toBe(405)
   expect((await (await team.request('/inbox/held/next')).json()).items).toHaveLength(1)
-  expect((await send('/board/board/inbox/held', { headers: { ...page, cookie } })).status).toBe(200)
-  expect((await send('/board/board/watchers/matches', { headers: { ...page, cookie } })).status).toBe(405)
+  expect((await send('/board/board/inbox/held', { headers: page })).status).toBe(200)
+  expect((await send('/board/board/watchers/matches', { headers: page })).status).toBe(405)
 })
 
 it('answers a missing task 404, a bad key 400, an unknown view 404, okr without a repo 400', async () => {
@@ -143,11 +139,21 @@ it('finds a project\'s okr through repos.json', async () => {
   expect((await send('/api/nawaban/okr?project=constructor')).status).toBe(404)
 })
 
-it('turns away a caller without the web token, and the board token is not it', async () => {
-  expect((await send('/api/nawaban/board', { headers: { authorization: '' } })).status).toBe(401)
-  expect((await send('/api/nawaban/board', { headers: { authorization: `Bearer ${SECRET}` } })).status).toBe(401)
-  expect((await send('/api/board/tasks', { headers: { authorization: `Bearer ${WEB_SECRET}` } })).status).toBe(401)
+it('answers this machine without a key, while the board API still takes only the board token', async () => {
+  for (const path of ['/api/nawaban/board', '/api/nawaban/projects', '/board/tasks']) {
+    for (const host of [`127.0.0.1:${port}`, `localhost:${port}`]) expect((await send(path, { headers: { host } })).status, `${host}${path}`).toBe(200)
+  }
+  expect((await send('/api/board/tasks', { headers: { authorization: 'Bearer web-secret' } })).status).toBe(401)
   expect((await send('/api/board/tasks', { headers: { authorization: `Bearer ${SECRET}` } })).status).toBe(200)
+})
+
+it('refuses a page of any other site, however it asks', async () => {
+  for (const path of ['/api/nawaban/board', '/api/nawaban/changes', '/board/tasks']) {
+    for (const from of ['cross-site', 'same-site']) expect((await send(path, { headers: { 'sec-fetch-site': from } })).status, `${from} ${path}`).toBe(403)
+  }
+  for (const from of ['same-origin', 'none']) expect((await send('/api/nawaban/board', { headers: { 'sec-fetch-site': from } })).status, from).toBe(200)
+  expect((await send('/', { headers: { 'sec-fetch-site': 'cross-site' } })).status, 'a link to the page').toBe(200)
+  expect((await send('/')).framed).toBe("frame-ancestors 'none'")
 })
 
 it('answers only this machine by its own name, never through a proxy', async () => {
@@ -168,13 +174,14 @@ it('answers tailscale serve for the tailnet host only when the switch names it, 
   const viaServe = { host: TAILNET, 'x-forwarded-host': TAILNET, 'x-forwarded-proto': 'https', 'x-forwarded-for': '100.110.54.23', 'tailscale-user-login': 'me@example.test' }
   expect((await send('/api/nawaban/board', { headers: viaServe })).status, 'switch off').toBe(421)
   const local = handler
-  handler = site(team, { dir, webToken: WEB_SECRET, boardToken: SECRET, port, dist, tailnet: TAILNET })
+  handler = site(team, { dir, boardToken: SECRET, port, dist, tailnet: TAILNET })
   try {
     expect((await send('/api/nawaban/board', { headers: viaServe })).status).toBe(200)
     expect((await send('/', { headers: viaServe })).status).toBe(200)
     expect((await send('/api/nawaban/board', { headers: { ...viaServe, 'x-forwarded-for': 'fd7a:115c:a1e0::6d38:3618' } })).status).toBe(200)
     expect((await send('/api/nawaban/board', { headers: { host: `127.0.0.1:${port}` } })).status, 'this machine still').toBe(200)
-    expect((await send('/api/nawaban/board', { headers: { ...viaServe, authorization: '' } })).status, 'token still').toBe(401)
+    expect((await send('/board/tasks', { headers: viaServe })).status).toBe(200)
+    expect((await send('/api/nawaban/board', { headers: { ...viaServe, 'sec-fetch-site': 'cross-site' } })).status).toBe(403)
     const forged: Record<string, Record<string, string>> = {
       'other host': { ...viaServe, host: 'evil.test', 'x-forwarded-host': 'evil.test' },
       'host with port': { ...viaServe, host: `${TAILNET}:${port}` },
@@ -187,18 +194,22 @@ it('answers tailscale serve for the tailnet host only when the switch names it, 
       'forwarded too': { ...viaServe, forwarded: 'for=100.110.54.23' },
       'real ip too': { ...viaServe, 'x-real-ip': '100.110.54.23' },
       'no forwarding headers': { host: TAILNET },
+      'through funnel': { ...viaServe, 'tailscale-funnel-request': '?1' },
+      'through funnel from the open internet': { ...viaServe, 'x-forwarded-for': '203.0.113.9', 'tailscale-funnel-request': '?1' },
+      'this machine\'s name sent through serve': { ...viaServe, host: `127.0.0.1:${port}`, 'x-forwarded-host': `127.0.0.1:${port}` },
     }
-    for (const [why, headers] of Object.entries(forged)) expect((await send('/api/nawaban/board', { headers })).status, why).toBe(421)
+    for (const [why, headers] of Object.entries(forged)) for (const path of ['/api/nawaban/board', '/board/tasks', '/']) expect((await send(path, { headers })).status, `${why} ${path}`).toBe(421)
     const write = (origin: string) => send('/api/nawaban/board', { method: 'POST', headers: { ...viaServe, origin } })
     expect((await write(`https://${TAILNET}`)).status).toBe(405)
     expect((await write(`http://${TAILNET}`)).status).toBe(403)
     expect((await write('https://evil.test')).status).toBe(403)
+    expect((await send('/api/nawaban/board', { method: 'POST', headers: viaServe })).status, 'no origin').toBe(403)
   } finally {
     handler = local
   }
 })
 
-it('reads the tailnet switch from the board dir, and prints the tailnet link with the token only when it is on', async () => {
+it('reads the tailnet switch from the board dir, and prints the tailnet address only when it is on', async () => {
   const home = await mkdtemp(join(tmpdir(), 'nawaban-web-tailnet-'))
   expect(await tailnetHost(home)).toBeUndefined()
   const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
@@ -214,13 +225,15 @@ it('reads the tailnet switch from the board dir, and prints the tailnet link wit
     err.mockRestore()
     out.mockRestore()
   }
-  expect(printed).toBe(`https://mac.tail0000.ts.net/#k=${await token(home, 'web-token')}\n`)
+  expect(printed).toBe('https://mac.tail0000.ts.net/\n')
   await writeFile(join(home, 'tailnet'), 'evil.test:443 x')
   await expect(tailnetHost(home)).rejects.toThrow(/host name/)
 })
 
 it('takes a write only from the page\'s own origin', async () => {
-  expect((await send('/api/nawaban/board', { method: 'POST' })).status).toBe(403)
+  expect((await send('/api/nawaban/board', { method: 'POST' })).status, 'no origin, as a local program sends').toBe(403)
+  expect((await send('/api/nawaban/board', { method: 'POST', headers: { origin: 'null' } })).status).toBe(403)
+  expect((await send('/api/nawaban/board', { method: 'POST', headers: { origin: `http://localhost:${port}` } })).status, 'the same machine by its other name').toBe(403)
   expect((await send('/api/nawaban/board', { method: 'POST', headers: { origin: 'http://evil.test' } })).status).toBe(403)
   expect((await send('/api/nawaban/board', { method: 'POST', headers: { origin: `http://127.0.0.1:${port}` } })).status).toBe(405)
 })
@@ -351,8 +364,8 @@ it('lets the next ask replace a card the page sent back, with no resolve in the 
   expect(JSON.parse((await send('/api/nawaban/answers?project=sentback')).body).answers).toEqual([])
 })
 
-it('serves the built page without a token, and nothing outside it', async () => {
-  const page = await send('/', { headers: { authorization: '' } })
+it('serves the built page, and nothing outside it', async () => {
+  const page = await send('/')
   expect(page).toMatchObject({ status: 200, body: '<div id="root"></div>' })
   expect(page.type).toContain('text/html')
   expect((await send('/assets/page.js')).type).toContain('text/javascript')
@@ -365,19 +378,19 @@ it('serves the built page without a token, and nothing outside it', async () => 
 })
 
 it('answers / with how to build when the page is not built', async () => {
-  handler = site(team, { dir, webToken: WEB_SECRET, boardToken: SECRET, port, dist: join(dist, 'missing') })
+  handler = site(team, { dir, boardToken: SECRET, port, dist: join(dist, 'missing') })
   try {
     const r = await send('/')
     expect(r.status).toBe(404)
     expect(r.body).toContain('build')
   } finally {
-    handler = site(team, { dir, webToken: WEB_SECRET, boardToken: SECRET, port, dist })
+    handler = site(team, { dir, boardToken: SECRET, port, dist })
   }
 })
 
 it('says something changed when the board moves', async () => {
   const stop = new AbortController()
-  const r = await fetch(`http://127.0.0.1:${port}/api/nawaban/changes`, { headers: { authorization: `Bearer ${WEB_SECRET}` }, signal: stop.signal })
+  const r = await fetch(`http://127.0.0.1:${port}/api/nawaban/changes`, { signal: stop.signal })
   expect(r.headers.get('content-type')).toBe('text/event-stream')
   const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader()
   expect((await reader.read()).value).toContain(': live')
@@ -387,21 +400,20 @@ it('says something changed when the board moves', async () => {
   stop.abort()
 })
 
-it('keeps the web token beside the board token, 0600, and opens the page with it in the fragment only', async () => {
-  const home = join(await mkdtemp(join(tmpdir(), 'nawaban-web-token-')), 'board')
-  const opened: string[] = []
+it('prints the page\'s address alone, with no key', async () => {
   const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
   try {
-    expect(await web(home, 4321, async (url) => void opened.push(url))).toBe(0)
+    expect(await web(4321)).toBe(0)
+    expect(out.mock.calls.flat().join('')).toBe('http://127.0.0.1:4321/\n')
   } finally {
     out.mockRestore()
   }
-  const secret = await token(home, 'web-token')
-  expect(secret).not.toBe(await token(home))
+})
+
+it('keeps a web-token beside the board token, 0600, which tells the CLI a serve answers here', async () => {
+  const home = join(await mkdtemp(join(tmpdir(), 'nawaban-web-token-')), 'board')
+  expect(await token(home, 'web-token')).not.toBe(await token(home))
   expect((await stat(join(home, 'web-token'))).mode & 0o777).toBe(0o600)
-  expect(opened).toEqual([pageUrl(4321, secret)])
-  expect(opened[0]).toBe(`http://127.0.0.1:4321/#k=${secret}`)
-  expect(out.mock.calls.flat().join('')).not.toContain(secret)
 })
 
 
@@ -475,7 +487,7 @@ it('refuses an inbox write it can\'t keep, and keeps nothing', async () => {
   const raw = await send('/api/nawaban/inbox?project=bad', { method: 'POST', headers: { origin: `http://127.0.0.1:${port}` }, body: '{' })
   expect(raw.status).toBe(400)
   expect((await send('/api/nawaban/inbox?project=bad', { method: 'POST', headers: { origin: 'http://evil.test' }, body: '{"words":"x"}' })).status).toBe(403)
-  expect((await send('/api/nawaban/inbox?project=bad', { method: 'POST', headers: { origin: `http://127.0.0.1:${port}`, authorization: '' }, body: '{"words":"x"}' })).status).toBe(401)
+  expect((await send('/api/nawaban/inbox?project=bad', { method: 'POST', body: '{"words":"x"}' })).status, 'no origin').toBe(403)
   expect((await pageWrite('/api/nawaban/inbox?project=bad', 'PUT', { words: 'x' })).status).toBe(405)
   expect((await send('/api/nawaban/inbox')).status).toBe(400)
   expect(await inboxOf('bad')).toEqual([])

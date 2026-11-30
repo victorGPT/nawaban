@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Match, Switch } from 'solid-js'
 import { render } from '@solidjs/web'
-import { onEachChange, read, routeTakingTheTokenIntoThisTab } from './api'
+import { onEachChange, read } from './api'
 import { projectShown, routeOf, TABS, type Project, type Route, type Tab } from './logic'
 import type { Failure } from './trouble'
 import { Hardware } from './components/Hardware'
@@ -29,16 +29,14 @@ const keep = (key: string, value: unknown) => {
   } catch {}
 }
 
-const firstRoute = routeTakingTheTokenIntoThisTab()
-
 function App() {
-  const [route, setRoute] = createSignal<Route>(firstRoute)
+  const [route, setRoute] = createSignal<Route>(routeOf(location.hash))
   const [picked, setPicked] = createSignal<string | null>(stored(PROJECT_KEY))
   const [projects, setProjects] = createSignal<Project[] | null>(null)
   const [failure, setFailure] = createSignal<Failure | null>(null)
   const [changes, setChanges] = createSignal(0)
 
-  window.addEventListener('hashchange', () => setRoute(routeOf(location.hash).route))
+  window.addEventListener('hashchange', () => setRoute(routeOf(location.hash)))
   const readAgain = () => setChanges((n) => n + 1)
   void onEachChange(readAgain)
   createEffect(

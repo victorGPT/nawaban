@@ -160,7 +160,7 @@ nawaban：记票、事件、待决和读数的看板
 ```
 少用
   block <票> <挡它的票>   建票之后补一条被挡
-  web                     在浏览器打开网页版；--tailnet 打印外网地址
+  web                     打印网页版的地址；--tailnet 打印外网地址
 本机服务
   serve                   起看板服务，launchd 调
   import                  从旧 nawaban.db 导入
