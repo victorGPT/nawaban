@@ -365,6 +365,8 @@ describe("json okr's judgement on rows with their rounds given", () => {
     await measuring(12)
     await writeFile(join(p.root, 'e3.ts'), 'changed')
     expect((await measuring(11)).series.version).toBe(1)
+    await define(p.root, [['K', '<= 3', 'measure = "cat k.txt"\nversion = 2']])
+    expect((await jokr(p)).data.objectives[0].krs[0]).toMatchObject({ status: 'untested', value: null, series: null })
     const bumped = await measuring(5, 'version = 2')
     expect([bumped.series.version, bumped.history]).toEqual([2, [{ value: 5, as_of: '2026-11-17' }]])
   })
@@ -378,6 +380,14 @@ describe("json okr's judgement on rows with their rounds given", () => {
     const { out } = await nawabanOkr(p)
     expect(out).toContain('O O · 0/1 达标')
     expect(out).toContain('人数不够（7 人，要 30）')
+  })
+
+  it('keeps the readings hashed before versions as version 1, and takes the old --accept and --resume', async () => {
+    const hashed = { ...reading('K', 96, '2026-11-29T00:00:00Z'), def_hash: '5383ad5b5354835d' }
+    const status = (version?: number) => krOf(judged(objectives([['K', '>= 95', { version }]]), [hashed]), 'K').status
+    expect([status(), status(1), status(2)]).toEqual(['met', 'met', 'untested'])
+    const p = await projectOnItsOwnBoardWithItsOwnReposJson()
+    for (const old of ['--accept', '--resume']) expect(await nawabanOkr(p, old, '听得懂需求')).toMatchObject({ code: 0, err: expect.stringContaining('没记') })
   })
 
   it('prints what moved since a week ago', () => {

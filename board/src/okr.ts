@@ -159,6 +159,8 @@ function whyTooOldByLocalDate(asOf: string, maxDays: number) {
 const git = (cwd: string, ...args: string[]) => exec('git', args, { cwd }).then((r) => r.stdout.trim(), () => '')
 
 const measureVersionOf = (kr: Kr) => `v${kr.version ?? 1}`
+const HASHED_BEFORE_VERSIONS = /^(?!v\d+$)/
+const measuredUnderTheVersionOf = (kr: Kr) => (r: KeptReading) => r.def_hash === measureVersionOf(kr) || ((kr.version ?? 1) === 1 && HASHED_BEFORE_VERSIONS.test(r.def_hash))
 
 function keptReadingOrFailure(o: Objective, kr: Kr, got: [string, string] | string | null): Reading | null {
   const def_hash = measureVersionOf(kr)
@@ -242,7 +244,7 @@ function roundsOf(kept: KeptReading[]) {
 
 function currentSeries(kept: KeptReading[]) {
   const starts = kept.flatMap((r, i) => (i === 0 || kept[i - 1]!.def_hash !== r.def_hash ? [i] : []))
-  return { series: starts.length ? roundsOf(kept.slice(starts.at(-1))) : [], version: starts.length }
+  return starts.length ? roundsOf(kept.slice(starts.at(-1))) : []
 }
 
 function statusOf(kr: Kr, last: KeptReading | undefined) {
@@ -262,8 +264,8 @@ export function judge(objectives: Objective[], rows: KeptReading[], repo: string
   const judged = objectives.map((o) => {
     const krs = (o.kr ?? []).map((kr) => {
       const [op, goalText] = target(kr)
-      const kept = byKr.get(kr.name) ?? []
-      const { series: rs, version } = currentSeries(kept)
+      const kept = (byKr.get(kr.name) ?? []).filter(measuredUnderTheVersionOf(kr))
+      const rs = currentSeries(kept)
       const failure = kept.at(-1)?.value === FAILED ? kept.at(-1)!.source : null
       const last = rs.at(-1)
       const weekAgo = rs.findLast(measuredBy(now - WEEK_MS))
@@ -285,7 +287,7 @@ export function judge(objectives: Objective[], rows: KeptReading[], repo: string
         trend: weekAgo && last ? movementTowardTarget(op, dec(goalText), dec(weekAgo.value), dec(last.value)) : null,
         wait: kr.wait ?? null,
         failure,
-        series: last ? { version, since: withoutTieBreak(rs[0]!.measured_at).slice(0, 10) } : null,
+        series: last ? { version: kr.version ?? 1, since: withoutTieBreak(rs[0]!.measured_at).slice(0, 10) } : null,
       }
     })
     return { name: o.name, met: krs.filter((k) => k.status === 'met').length, total: krs.length, krs }
@@ -394,8 +396,9 @@ export async function mainCheckout(cwd: string) {
 
 export function okr(argv: string[], team: Team, dir: string, { cwd = process.cwd(), timeout = MEASURE_READS_RESULTS_NEVER_RUNS_AN_EVAL_TIMEOUT } = {}): Promise<number> {
   return answer(argv, async () => {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { json: { type: 'boolean' } } })
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { json: { type: 'boolean' }, accept: { type: 'string' }, resume: { type: 'string' } } })
     if (positionals.length) throw new Refused('用法：nawaban okr', 2)
+    if (values.accept !== undefined || values.resume !== undefined) process.stderr.write('（不再有验收和硬停，--accept、--resume 没记）\n')
     const top = await git(cwd, 'rev-parse', '--show-toplevel')
     if (!top) throw new Refused('okr 要在 git 仓库里跑')
     const repo = (await mainCheckout(top))!
