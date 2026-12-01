@@ -26,6 +26,6 @@ description: "nawaban 看板就是 issue tracker。发 spec 和票、找可开�
 - **看 KR** → `nawaban okr`，它不跑 eval。
 - **GitHub 写操作** → `GH_TOKEN=$(gh auth token --user <账号>) gh …`，账号取 `docs/agents/issue-tracker.md` 的 `github-account:`，没有就取 `~/.nawaban/github-accounts.json` 里 origin 拥有者那条。
 
-Codex、Claude Code 以外的会话，写之前把 `NAWABAN_OWNER` 设成固定的名字。
+Codex、Antigravity、Claude Code 以外的会话，写之前把 `NAWABAN_OWNER` 设成固定的名字。
 
 检验：你碰过的票，板上都看得到认领、进展、决策和已合并的 `pr:` 链接。

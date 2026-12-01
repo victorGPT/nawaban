@@ -56,9 +56,10 @@ it('reads a task only from when the session claimed it, so a reused worker\'s ne
   expect(milestoneOfTranscript(reusedWorker, 0)).toBe('reported')
 })
 
-it('reads Codex tool calls the same way', async () => {
+it('reads Codex and Antigravity tool calls the same way', async () => {
   const codex = await transcriptOf({ type: 'response_item', payload: { type: 'function_call', name: 'exec_command', arguments: '{"cmd":"git commit -m x"}' } })
-  expect(milestoneOfTranscript(codex)).toBe('committed')
+  const agy = await transcriptOf({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'gh pr create --fill' } }] }, { type: 'USER_INPUT', content: 'hc send t1 "回报：…"' })
+  expect([milestoneOfTranscript(codex), milestoneOfTranscript(agy)]).toEqual(['committed', 'pr'])
   expect(milestoneOfTranscript(undefined)).toBe('started')
   expect(milestoneOfTranscript('/nowhere/at/all.jsonl')).toBe('started')
 })

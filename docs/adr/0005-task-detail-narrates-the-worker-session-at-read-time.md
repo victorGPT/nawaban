@@ -31,7 +31,7 @@ Calls come from `callsOfStep` and `commandsRunBy` in `progress.ts`, plus Codex's
 
 ## Consequences
 
-- Only transcripts on this machine are read. A worker on another machine, or a Codex rollout whose prefix is shared narrates nothing.
+- Only transcripts on this machine are read. A worker on another machine, an Antigravity session, or a Codex rollout whose prefix is shared narrates nothing.
 - A path is shown from the directory the call ran in, so one file can read `web/src/main.tsx` and later `src/main.tsx` when the worker `cd`'d into `web`.
 - The test pattern is agent-worker's: `pnpm --dir web check` is not caught, while an unquoted `cat vitest.config.ts` is.
 - The first read of a large transcript after it changes costs a full parse; a held task's transcript changes all the time, so a page open on it re-reads it on each board change.

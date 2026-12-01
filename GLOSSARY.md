@@ -27,7 +27,7 @@ _Current identifiers_: `event <票> <类>`
 ## 会话
 
 **窗口**(Session)
-做票的会话。身份依次取 `CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`NAWABAN_OWNER`、本机用户名。
+做票的会话。身份依次取 `CODEX_THREAD_ID`、`ANTIGRAVITY_CONVERSATION_ID`、`CLAUDE_CODE_SESSION_ID`、`NAWABAN_OWNER`、本机用户名。
 _Current identifiers_: `profile()`
 
 **认领**(Claim)

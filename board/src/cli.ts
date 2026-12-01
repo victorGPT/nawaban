@@ -205,7 +205,7 @@ const COMMANDS: Record<string, Command> = {
       ['--accept <文本>', '怎样算做完；只给不带票的，必填，带票的写在票正文'],
       ['--check <命令>', '只放 CI 覆盖不到的东西（端到端探针、对真环境的只读核查），代码票不放 vitest；可多次；记到票上，merge 前用看板的 tasks run 跑，全过才合'],
       ['--name <名>', 'worker 名；不带票时必填，什么都不记'],
-      ['--agent claude|codex', '默认 claude'],
+      ['--agent claude|codex|agy', '默认 claude'],
       ['--model <模型>', 'claude 默认 opus'],
       ['--to <终端>', '续用这个终端里在跑的 worker，只在它有搬不动的未提交改动或在跑的进程时用：它空着就叫它现在领，否则做完手上那张自己领'],
       ['--json', '输出 JSON'],
