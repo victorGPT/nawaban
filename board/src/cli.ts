@@ -179,6 +179,7 @@ const COMMANDS: Record<string, Command> = {
       ['resolve <正文>', '已决，解除 ask 或 wait 的挂起；wait 的票指回挂起它的那个身份'],
       ['--as <身份>', '用这个身份记'],
       ['-', '正文写 - 从标准输入读'],
+      ['--body-file <文件>', '正文从文件读'],
       ['--json', '输出 JSON'],
     ],
     run: (rest) => event(rest, upstreamQuietly, board()),

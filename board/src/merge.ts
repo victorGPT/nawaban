@@ -7,7 +7,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { block, board, type MessageView } from '@vercel/board'
-import { parse as parseYaml } from 'yaml'
 import { checksOf, envReachingThisBoardWithoutToken, everyTerminalDispatchedOn, finishAfterOwnScript, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, ownMergeScriptOf, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf } from './dispatch.ts'
 import { githubTokenOf } from './github-account.ts'
 import { mergeGate, projectOf, tasksThePullRequestNames } from './impact.ts'
@@ -31,8 +30,6 @@ const CLOUD_CODEX_STATE = /<!-- codex-review-state:\S+ (.*) -->/
 const WHY_IT_DOES_NOT_BLOCK = /^不挡[:：][ \t]*\S/m
 const AGENT_SESSION_PROFILE = /^(?:cc|cx)-/
 const WORKTREE_BRANCH = /^wt\/(.+)$/
-const PULL_REQUEST_EVENTS = ['pull_request', 'pull_request_target']
-const PULL_REQUEST_TYPES_A_PUSH_FIRES = ['opened', 'synchronize', 'reopened']
 const SCHEMA_FILE = 'board/src/schemas.ts'
 const LOCKFILE = 'pnpm-lock.yaml'
 const PNPM_INSTALLED_LOCKFILE = 'node_modules/.pnpm/lock.yaml'
@@ -181,67 +178,6 @@ async function notRunByAnAgentThatDidNotWriteIt(pr: PullRequest, task: MessageVi
   }
 }
 
-type TriggerFilter = { types?: string | string[]; branches?: string | string[]; 'branches-ignore'?: string | string[]; tags?: unknown; 'tags-ignore'?: unknown } | null
-const listOf = (v: string | string[]) => (Array.isArray(v) ? v : [v]).map(String)
-
-const regExpEscaped = (c: string) => c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-
-function actionsFilterAsRegExp(glob: string) {
-  let out = ''
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i]!
-    const classEnd = c === '[' ? glob.indexOf(']', i) : -1
-    if (c === '*' && glob[i + 1] === '*' && glob[i + 2] === '/') {
-      out += '(?:.*/)?'
-      i += 2
-    } else if (c === '*' && glob[i + 1] === '*') {
-      out += '.*'
-      i++
-    } else if (c === '*') out += '[^/]*'
-    else if (c === '?' || c === '+') out += c
-    else if (classEnd > i) {
-      out += glob.slice(i, classEnd + 1)
-      i = classEnd
-    } else if (c === '\\' && i + 1 < glob.length) out += regExpEscaped(glob[++i]!)
-    else out += regExpEscaped(c)
-  }
-  return new RegExp(`^${out}$`)
-}
-
-const globMatches = (glob: string, branch: string) => {
-  try {
-    return actionsFilterAsRegExp(glob).test(branch)
-  } catch {
-    return true
-  }
-}
-
-const branchListMatches = (globs: string | string[], branch: string) =>
-  listOf(globs).reduce((matched, glob) => (glob.startsWith('!') ? matched && !globMatches(glob.slice(1), branch) : matched || globMatches(glob, branch)), false)
-
-function pushFiresOn(filter: TriggerFilter, branch: string) {
-  if (!filter) return true
-  if (filter.branches !== undefined) return branchListMatches(filter.branches, branch)
-  if (filter['branches-ignore'] !== undefined) return !branchListMatches(filter['branches-ignore'], branch)
-  return filter.tags === undefined && filter['tags-ignore'] === undefined
-}
-
-function runsOnThePullRequestHead(workflow: string, branch: string) {
-  let on: unknown
-  try {
-    on = (parseYaml(workflow) as { on?: unknown } | null)?.on
-  } catch {
-    return true
-  }
-  if (!on) return true
-  const triggers: Record<string, TriggerFilter> = typeof on === 'string' ? { [on]: null } : Array.isArray(on) ? Object.fromEntries(on.map((e) => [String(e), null])) : (on as Record<string, TriggerFilter>)
-  return Object.entries(triggers).some(([event, filter]) =>
-    PULL_REQUEST_EVENTS.includes(event)
-      ? !filter?.types || listOf(filter.types).some((t) => PULL_REQUEST_TYPES_A_PUSH_FIRES.includes(t))
-      : event === 'push' && pushFiresOn(filter, branch),
-  )
-}
-
 async function workflowsOfHeadElseNull(pr: PullRequest): Promise<Outcome | null> {
   await stdoutOrNullOnFailure('git', ['fetch', '-q', 'origin', `pull/${pr.number}/head`])
   const workflows = await stdoutOrNullOnFailure('git', ['ls-tree', '--name-only', pr.headRefOid, '.github/workflows/'])
@@ -255,11 +191,7 @@ async function workflowsOfHeadElseNull(pr: PullRequest): Promise<Outcome | null>
   const running = runs.filter((r) => r.status !== 'completed')
   if (running.length) return { kind: 'waiting', on: `CI 还在跑：${running.map((r) => r.name).join('、')}` }
   if (runs.length) return null
-  for (const path of workflows.split('\n').filter(Boolean)) {
-    const text = await stdoutOrNullOnFailure('git', ['show', `${pr.headRefOid}:${path}`])
-    if (text === null || runsOnThePullRequestHead(text, pr.headRefName)) return { kind: 'waiting', on: `${path} 会在 ${pr.headRefName} 上跑，head ${pr.headRefOid.slice(0, 7)} 还没有一次 run` }
-  }
-  return null
+  return { kind: 'waiting', on: `head ${pr.headRefOid.slice(0, 7)} 带 workflow，还没有一次 run` }
 }
 
 function heldByThisSession(task: MessageView): string | null {

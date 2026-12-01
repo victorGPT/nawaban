@@ -24,7 +24,7 @@ type Row = {
 }
 type Listed = { address: string; state?: string }
 type Seen = { status?: { state?: string; msg?: string } | null; status_ms?: number | null }
-type Kind = '卡住' | '没领' | '掉线' | '额度用完'
+type Kind = '卡住' | '没领' | '掉线'
 type Finding = { project: string; task: string; terminal: string; kind: Kind; minutes: number; last: string }
 type Reported = Record<string, Kind>
 type Unread = { unread: string }
@@ -40,9 +40,7 @@ const RETIRING_ONE_REPOSITORY_AT_MOST_MS = 8 * MINUTE_MS
 const STUCK_AFTER_IDLE_MINUTES = 15
 const UNCLAIMED_AFTER_MINUTES = 10
 const HC_WORDS_FOR_SITTING_AT_THE_PROMPT = new Set(['idle', 'done'])
-const OUT_OF_QUOTA = /rate.?limit|quota|usage limit|limit reached|额度/i
 const SAID_BLOCKED_ON_THE_TICKET = /受阻/
-const SCREEN_LINES_READ_FOR_QUOTA = 30
 const LAST_LINE_CHARS = 80
 const SAYS_SOMETHING = /[\p{L}\p{N}]/u
 const REPORTED_FILE = 'patrol-reported.json'
@@ -58,7 +56,7 @@ async function hcJson<T>(args: string[]): Promise<T | null> {
 
 async function screenTail(terminal: string): Promise<string[]> {
   const read = await hcJson<{ text?: string }>(['read', terminal, '--json'])
-  return (read?.text ?? '').split('\n').filter((l) => SAYS_SOMETHING.test(l)).slice(-SCREEN_LINES_READ_FOR_QUOTA)
+  return (read?.text ?? '').split('\n').filter((l) => SAYS_SOMETHING.test(l))
 }
 
 async function findingOf(project: string, row: Row, live: Set<string>, holding: Set<string>, now: number): Promise<Look> {
@@ -76,12 +74,9 @@ async function findingOf(project: string, row: Row, live: Set<string>, holding: 
   const word = seen.status?.state ?? ''
   const minutes = seen.status_ms ? Math.floor((now - seen.status_ms) / MINUTE_MS) : 0
   if (word === 'working') return null
-  const tail = await screenTail(row.terminal)
-  const last = short(seen.status?.msg || tail.at(-1) || '', LAST_LINE_CHARS)
-  if ([seen.status?.msg ?? '', ...tail].some((l) => OUT_OF_QUOTA.test(l))) return at(row.terminal, '额度用完', minutes, last)
   const window = { status: HC_WORDS_FOR_SITTING_AT_THE_PROMPT.has(word) ? 'idle' : word }
   const stuck = heldTicketState(row, window) === 'stopped' && minutes >= STUCK_AFTER_IDLE_MINUTES && !SAID_BLOCKED_ON_THE_TICKET.test(row.progress?.body ?? '')
-  return stuck ? at(row.terminal, '卡住', minutes, last) : null
+  return stuck ? at(row.terminal, '卡住', minutes, short(seen.status?.msg || (await screenTail(row.terminal)).at(-1) || '', LAST_LINE_CHARS)) : null
 }
 
 async function lastLineOf(terminal: string): Promise<string> {
@@ -93,8 +88,7 @@ export function patrolLine(f: Finding): string {
   const last = f.last ? `，最后一行：${f.last}` : ''
   if (f.kind === '卡住') return `巡检：${f.terminal} 卡住 ${f.minutes} 分钟，持 ${f.task}${last}`
   if (f.kind === '没领') return `巡检：${f.terminal} 被指派 ${f.task} ${f.minutes} 分钟没认领${last}`
-  if (f.kind === '掉线') return `巡检：${f.terminal} 终端已死，还持 ${f.task}`
-  return `巡检：${f.terminal} 额度用完，持 ${f.task}${last}`
+  return `巡检：${f.terminal} 终端已死，还持 ${f.task}`
 }
 
 const problemKey = (f: Pick<Finding, 'project' | 'task' | 'terminal'>) => `${f.project}|${f.task}|${f.terminal}`
