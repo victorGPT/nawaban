@@ -214,16 +214,7 @@ async function noChecksAtAHeadWithWorkflow(key: string, terminal: string, workfl
   return { id, worktree }
 }
 
-it('merges with no checks when the head runs CI only on pushes to release or on labeled PRs, as in a repository whose PRs run none', async () => {
-  const { id, worktree } = await noChecksAtAHeadWithWorkflow('M-NOPRCI', 't69', 'on:\n  push:\n    branches: [release, release-admin]\n  pull_request:\n    types: [labeled]\n  workflow_dispatch:\njobs: {}\n')
-  const r = await mergeAsTheWorker('M-NOPRCI', 't69', worktree)
-  expect(r.stderr).toBe('')
-  expect(r.code).toBe(0)
-  expect(r.gh).toMatch(/^pr merge 5 --squash/m)
-  expect(await stateOf(id)).toBe('completed')
-})
-
-it('waits when the runs of the head can not be listed, however its workflows are triggered', async () => {
+it('waits when the runs of the head can not be listed, so a run it can not see never reads as none', async () => {
   const { worktree } = await noChecksAtAHeadWithWorkflow('M-NOLIST', 't83', 'on: workflow_dispatch\n')
   const r = await mergeAsTheWorker('M-NOLIST', 't83', worktree, { GH_RUNS_FAIL: '1' })
   expect(r.code).toBe(3)
@@ -231,24 +222,11 @@ it('waits when the runs of the head can not be listed, however its workflows are
   expect(r.gh).not.toMatch(/^pr merge/m)
 })
 
-it('waits for a run already started on the head even when no push or PR open fires the workflow', async () => {
+it('waits for a run already started on the head before its check is listed', async () => {
   const { worktree } = await noChecksAtAHeadWithWorkflow('M-READY', 't74', 'on:\n  pull_request:\n    types: [ready_for_review]\n')
   const r = await mergeAsTheWorker('M-READY', 't74', worktree, { GH_RUNS: JSON.stringify([{ name: 'ci', status: 'queued', conclusion: '' }]) })
   expect(r.code).toBe(3)
   expect(r.stderr).toContain('CI 还在跑：ci')
-  expect(r.gh).not.toMatch(/^pr merge/m)
-})
-
-it.each([
-  ['M-EMPTY', 't70', 'on: pull_request\n'],
-  ['M-PUSHALL', 't71', 'on: [push]\n'],
-  ['M-PUSHWT', 't72', 'on:\n  push:\n    branches: ["wt/**", "!wt/other"]\n'],
-  ['M-STAR', 't75', 'on:\n  push:\n    branches: ["wt/**/m-*"]\n'],
-  ['M-GLOB', 't73', 'on:\n  push:\n    branches: ["release", "wt/m-gl+o?b", "wt/[a-z]-x"]\n'],
-])('waits with no checks while a workflow of the head runs on its branch: %s', async (key, terminal, workflow) => {
-  const { worktree } = await noChecksAtAHeadWithWorkflow(key, terminal, workflow)
-  const r = await mergeAsTheWorker(key, terminal, worktree)
-  expect(r.code).toBe(3)
   expect(r.gh).not.toMatch(/^pr merge/m)
 })
 

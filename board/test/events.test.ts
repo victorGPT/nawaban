@@ -100,7 +100,6 @@ it('takes a decision in the older --body form', async () => {
   expect((await nawaban('event', id, '--kind', 'decision', '--body', body)).code).toBe(0)
   const { replies } = await team.thread(id)
   expect(replies[0]!.blocks[0]!.data).toEqual({ question: 'which db?', verdict: 'sqlite', rejected: ['pg - too big', 'none - no'], by: 'agent' })
-  expect((await nawaban('event', id, '--kind', 'decision', '--body', 'just words')).code).toBe(1)
 })
 
 it('ends the claim of the window that asks, and refuses one that holds no claim', async () => {
@@ -112,6 +111,14 @@ it('ends the claim of the window that asks, and refuses one that holds no claim'
 
   expect((await nawaban('event', id, '--kind', 'ask', '--as', 'cc-aaaa1111', ...CARD, '--rec', 'ship')).code).toBe(0)
   expect(await taskWithEachReplysBlocks(id)).toMatchObject({ state: 'blocked', claim: null, blocked: { kind: 'awaiting_approval' }, replies: ['nawaban-ask@1'] })
+})
+
+it('lets the session that holds the ticket ask on it without releasing it first', async () => {
+  const id = await newTask()
+  const me = { CODEX_THREAD_ID: '', CLAUDE_CODE_SESSION_ID: 'aaaa1111-0000' }
+  expect((await nawabanWithEventAsTheCliRunsIt(me, 'tasks', 'claim', id, '--as', 'cc-aaaa1111')).code).toBe(0)
+  expect((await nawabanWithEventAsTheCliRunsIt(me, 'event', id, 'ask', ...CARD.slice(1), '--rec', 'ship')).code).toBe(0)
+  expect(await taskWithEachReplysBlocks(id)).toMatchObject({ state: 'blocked', claim: null, blocked: { kind: 'awaiting_approval' } })
 })
 
 it('lifts a hold as the person, whatever profile the run writes as', async () => {
@@ -150,9 +157,24 @@ it('keeps the labels a decision quotes inside one of its lines', async () => {
   expect((await team.thread(id)).replies[0]!.blocks[0]!.data).toMatchObject({ verdict: '保留模板中的 背景：、决定： 字段' })
 })
 
-it('still refuses a decision that gives no 背景', async () => {
-  const none = await nawaban('event', await newTask(), 'decision', '决定：y')
-  expect([none.code, none.err]).toEqual([1, expect.stringContaining('decision 正文缺 背景')])
+it('takes the title of the ticket as the background of a decision that gives none, and refuses one with no verdict', async () => {
+  const id = await newTask()
+  expect((await nawaban('event', id, 'decision', '决定：y')).code).toBe(0)
+  const { message, replies } = await team.thread(id)
+  expect(replies[0]!.blocks[0]!.data).toMatchObject({ question: message.text.split('\n')[0], verdict: 'y' })
+  const none = await nawaban('event', id, 'decision', '背景：只有背景')
+  expect([none.code, none.err]).toEqual([1, expect.stringContaining('decision 正文缺 决定')])
+})
+
+it.each([
+  ['a word meaning progress', ['progress', '已完成：x']],
+  ['its Chinese spelling', ['进展', '已完成：x']],
+  ['a result in words, with no --kr', ['result', '已完成：x']],
+  ['the body in place of a kind --kind already gives', ['--kind', 'note', '已完成：x']],
+])('takes as a note %s', async (_, words) => {
+  const id = await newTask()
+  expect((await nawaban('event', id, ...words)).code).toBe(0)
+  expect((await taskWithEachReplysBlocks(id)).replies).toEqual(['已完成：x'])
 })
 
 it('takes a sentence with no kind as a note, and refuses a misspelled kind', async () => {
@@ -167,6 +189,8 @@ it('takes a sentence with no kind as a note, and refuses a misspelled kind', asy
 it.each([
   ['https://github.com/acme/web/pull/1', { kind: 'pr', ref: 'https://github.com/acme/web/pull/1' }],
   ['PR #1 https://github.com/acme/web/pull/1', { kind: 'pr', ref: 'https://github.com/acme/web/pull/1' }],
+  ['修复 PR https://github.com/acme/web/pull/1', { kind: 'pr', ref: 'https://github.com/acme/web/pull/1' }],
+  ['PR: https://github.com/acme/web/pull/1', { kind: 'pr', ref: 'https://github.com/acme/web/pull/1' }],
   ['https://example.com/a', { kind: 'artifact', ref: 'https://example.com/a' }],
   ['d51e1c1', { kind: 'commit', ref: 'd51e1c1' }],
 ])('takes a link whose shape says what it is: %s', async (body, data) => {

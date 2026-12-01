@@ -6,12 +6,12 @@ import { IMPACT_FORMAT, RESULT_FORMAT, whyNotDeclarable } from './impact.ts'
 import { registeredReadings } from './okr.ts'
 import { claimReady } from './dispatch.ts'
 import { boardDirAsConfiguredWhenAsked } from './server.ts'
-import { BODY_FROM_STDIN, bodyFrom, key, live, profile, resolve, resultsOf, runVerdictOf } from './tasks.ts'
+import { bodyFrom, key, live, profile, resolve, resultsOf, runVerdictOf, title } from './tasks.ts'
 import { answer, orRefusal, Refused } from './said.ts'
 import { pushLabelArgs } from './github-push.ts'
 import { githubRepliesOf } from './github-tasks.ts'
 import { answerToTheCurrentHold } from './page.ts'
-import { commandLine, optionWordsBut, pointAt, shellWord, withBody } from './hint.ts'
+import { optionWordsBut, pointAt, withBody } from './hint.ts'
 
 type Run = (argv: string[]) => Promise<number>
 type Team = ReturnType<typeof board>
@@ -21,6 +21,7 @@ type Newest = { blocks: { schema: string }[]; text: string }
 const SENTENCE_NO_KIND_IS_SPELLED_LIKE = /\s|[^\x00-\x7f]/
 const KINDS = ['note', 'decision', 'link', 'ask', 'wait', 'resolve', 'impact', 'result'] as const
 type Kind = (typeof KINDS)[number]
+const WORDS_MEANING_NOTE = ['progress', '进展']
 const HOLD_FOR_PERSON = 'needs_input'
 const HOLD_FOR_DECISION = 'awaiting_approval'
 const ANSWER_THAT_SENDS_THE_CARD_BACK = /重发待决$/
@@ -174,11 +175,12 @@ function eachPartOnItsOwnLine(body: string): string {
 
 async function decision(e: Event): Promise<number> {
   const a = { ...e.a, body: eachPartOnItsOwnLine(e.a.body ?? '') }
-  const missing = [['背景', oldBodyLines(a.body, '背景|Context|Question')[0]], ['决定', oldBodyLines(a.body, '决定|Decision|Verdict')[0]]].filter(([, v]) => !v).map(([k]) => k)
-  if (missing.length) refuse(`decision 正文缺 ${missing.join('、')}：写成 决定：… 背景：… 否决方案：…（可选 影响：…）`)
+  const verdict = oldBodyLines(a.body, '决定|Decision|Verdict')[0]
+  if (!verdict) refuse('decision 正文缺 决定：写成 决定：… 背景：… 否决方案：…（可选 影响：…）')
+  const titleOfTheTicket = async () => title((await e.team.thread(e.id, { limit: 1 })).message)
   const value = checkedBeforeAnythingLands('nawaban-decision@1', {
-    question: oldBodyLines(a.body, '背景|Context|Question')[0],
-    verdict: verdictWithItsConsequences(oldBodyLines(a.body, '决定|Decision|Verdict')[0], oldBodyLines(a.body, '影响|Consequences')[0]),
+    question: oldBodyLines(a.body, '背景|Context|Question')[0] ?? (await titleOfTheTicket()),
+    verdict: verdictWithItsConsequences(verdict, oldBodyLines(a.body, '影响|Consequences')[0]),
     rejected: oldBodyLines(a.body, '否决方案|Rejected'),
     by: a.by === 'user' ? 'user' : 'agent',
     ...(e.kr ? { kr: e.kr } : {}),
@@ -186,12 +188,12 @@ async function decision(e: Event): Promise<number> {
   return 'why' in value ? refuse(`${value.why} (正文写 决定：、背景：、否决方案：，可选 影响：；Decision:/Context:/Rejected:、Question:/Verdict: 照样收)`) : e.reply(value.text)
 }
 
-const PR_URL_ALONE_OR_AFTER_ITS_NUMBER = /^(?:PR\s*#?\d+\s+)?(https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+)$/i
+const PR_URL_ALONE_OR_AFTER_THE_WORD_PR = /^(?:\S{0,4}\s?PR[:：\s]*(?:#?\d+)?[:：\s]*)?(https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+)$/i
 const URL_ALONE = /^https?:\/\/\S+$/
 const COMMIT_ALONE = /^[0-9a-f]{7,40}$/
 
 function withThePrefixItsShapeImplies(body: string): string {
-  const pr = PR_URL_ALONE_OR_AFTER_ITS_NUMBER.exec(body)?.[1]
+  const pr = PR_URL_ALONE_OR_AFTER_THE_WORD_PR.exec(body)?.[1]
   if (pr) return `pr:${pr}`
   if (URL_ALONE.test(body)) return `artifact:${body}`
   return COMMIT_ALONE.test(body) ? `commit:${body}` : body
@@ -328,24 +330,23 @@ function whatToDoWhenTheBoardRefused(task: Awaited<ReturnType<typeof resolve>>):
 export function event(argv: string[], run: Run, team: Team): Promise<number> {
   return answer(argv, async () => {
     const { values, positionals, tokens } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS, tokens: true })
-    const [ref, kindWord, bodyWord, ...extra] = positionals
+    const [ref, first, second, ...extra] = positionals
+    const onlyWordAfterTheTicket = second === undefined ? first : undefined
+    const isABody = onlyWordAfterTheTicket !== undefined && (values.kind === undefined ? SENTENCE_NO_KIND_IS_SPELLED_LIKE.test(onlyWordAfterTheTicket) : !KINDS.includes(onlyWordAfterTheTicket as Kind))
+    const bodyWord = isABody ? onlyWordAfterTheTicket : second
+    const kindWord = isABody ? undefined : first
     if (kindWord !== undefined && values.kind !== undefined && kindWord !== values.kind) {
       refuse(`类给了两次且不一致：位置参数 ${kindWord}，--kind ${values.kind}`, 2)
     }
-    const sentenceWithNoKindIsANote = kindWord !== undefined && values.kind === undefined && bodyWord === undefined && SENTENCE_NO_KIND_IS_SPELLED_LIKE.test(kindWord)
-    const kind = (sentenceWithNoKindIsANote ? 'note' : (kindWord ?? values.kind)) as Kind
+    const spelled = kindWord ?? values.kind ?? (isABody ? 'note' : undefined)
+    const body = await bodyFrom(bodyWord, values.body, values['body-file'])
+    const kind = ((spelled === 'result' && body !== undefined && !values.kr) || WORDS_MEANING_NOTE.includes(spelled ?? '') ? 'note' : spelled) as Kind
     if (!ref || extra.length || !KINDS.includes(kind)) refuse(USAGE, 2)
-    const file = values['body-file']
-    if (file !== undefined) {
-      const fromStdin = commandLine(['event', ref, kind, BODY_FROM_STDIN, ...optionWordsBut(tokens, [...THE_OLD_FLAGS_A_POSITIONAL_REPLACES, 'body-file'])])
-      refuse('event 不收 --body-file：正文写 - 从标准输入读', 2, `改用：${fromStdin} < ${shellWord(file)}`)
-    }
-    const body = await bodyFrom(sentenceWithNoKindIsANote ? kindWord : bodyWord, values.body, undefined)
     if (values.kind !== undefined || values.body !== undefined) {
       pointAt(withBody(['event', ref, kind], values.body ?? bodyWord, optionWordsBut(tokens, THE_OLD_FLAGS_A_POSITIONAL_REPLACES)))
     }
     const task = await resolve(ref)
-    const holderWaitsWithItsClaimSinceOnlyTheClaimMayHoldAClaimedTask = kind === 'wait' && values.as === undefined && live(task)
+    const holderWaitsWithItsClaimSinceOnlyTheClaimMayHoldAClaimedTask = (kind === 'wait' || kind === 'ask') && values.as === undefined && live(task)
     const signedByTheSessionThatRanItSoMergeKnowsWhoItIs = kind === 'note' && runVerdictOf(body ?? '') !== null
     if (signedByTheSessionThatRanItSoMergeKnowsWhoItIs && values.as !== undefined) refuse('真跑结论记在跑它的会话名下，不收 --as', 2)
     const a: Args = { ...values, kind, body, ...(holderWaitsWithItsClaimSinceOnlyTheClaimMayHoldAClaimedTask || signedByTheSessionThatRanItSoMergeKnowsWhoItIs ? { as: profile() } : {}) }

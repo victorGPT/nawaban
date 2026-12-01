@@ -23,9 +23,6 @@ importers:
       smol-toml:
         specifier: 1.9.1
         version: 1.9.1
-      yaml:
-        specifier: 2.9.1
-        version: 2.9.1
     devDependencies:
       '@types/node':
         specifier: ^26.6.6
@@ -36,6 +33,9 @@ importers:
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(yaml@2.9.1))
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
 packages:
 

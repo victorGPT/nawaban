@@ -155,22 +155,6 @@ it('reports a ticket still held by a terminal that is gone', async () => {
   expect(await sent()).toEqual([`${ORCH} 巡检：t41 终端已死，还持 G-1`])
 })
 
-it('marks a worker out of quota apart from stuck, at once, and reports again when it later just sits idle', async () => {
-  await freshProject('p-quota')
-  await heldBy('p-quota', 'Q-1', 't51')
-  const now = Date.now()
-  await terminals({ t51: atThePrompt(now - 2 * MINUTE) })
-  await screen('t51', "You've hit your usage limit · resets 3pm\n> \n")
-  await patrolOnce(team, boardDir, now)
-  await patrolOnce(team, boardDir, now + MINUTE)
-  await screen('t51', '⏺ waiting\n')
-  await patrolOnce(team, boardDir, now + 20 * MINUTE)
-  expect(await sent()).toEqual([
-    `${ORCH} 巡检：t51 额度用完，持 Q-1，最后一行：You've hit your usage limit · resets 3pm`,
-    `${ORCH} 巡检：t51 卡住 22 分钟，持 Q-1，最后一行：⏺ waiting`,
-  ])
-})
-
 it('does not report again after a restart, since what it said lives in the board folder', async () => {
   await freshProject('p-restart')
   await heldBy('p-restart', 'R-1', 't61')

@@ -266,13 +266,10 @@ it('reads the body from stdin on -, and after --, a body starting with - include
   await succeeds('event', 'E2', 'note', '--', '- 已完成：在 -- 之后')
   expect(await repliesOf('E2')).toEqual(['- 已完成：从标准输入', '- 已完成：在 -- 之后'])
   const file = join(boardDir, 'body.md')
-  await writeFile(file, '- 已完成：从文件经标准输入\n')
+  await writeFile(file, '- 已完成：从文件\n')
   const viaFile = await nawaban(['event', 'E2', 'note', '--body-file', file, '--as', 'cc-aaaa1111'])
-  expect(viaFile.code).toBe(2)
-  const hint = /改用：nawaban (.+)$/m.exec(viaFile.err)?.[1]
-  expect(hint).toBe(`event E2 note - --as cc-aaaa1111 < ${file}`)
-  expect((await nawabanAsTheShellRunsIt(hint!)).code).toBe(0)
-  expect((await repliesOf('E2')).at(-1)).toBe('- 已完成：从文件经标准输入')
+  expect(viaFile.code).toBe(0)
+  expect((await repliesOf('E2')).at(-1)).toBe('- 已完成：从文件')
 })
 
 it('waits out a board that is restarting, so a verb run meanwhile still lands', EVERY_STEP_STARTS_A_NODE, async () => {
