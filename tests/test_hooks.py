@@ -34,7 +34,7 @@ def test_nothing_when_hc_fails_even_if_it_printed_the_label(tmp_path):
 
 
 DECLARE = HOOK.parent / "orchestrator-declare.sh"
-GUARD = HOOK.parent / "orchestrator-guard.sh"
+GUARD = HOOK.parent / "pre-tool.sh"
 
 
 def _declare(tmp_path, prompt, terminal="t1"):
@@ -114,7 +114,7 @@ def test_other_hc_commands_pass():
         assert _guard(cmd).returncode == 0, cmd
 
 
-COMMENT_GUARD = HOOK.parent / "comment-guard.sh"
+COMMENT_GUARD = HOOK.parent / "pre-tool.sh"
 
 
 def _comment_guard(command):

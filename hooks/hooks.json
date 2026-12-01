@@ -24,18 +24,6 @@
           },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/leader-gap.sh\"",
-            "timeout": 10,
-            "onFailure": "continue"
-          },
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/renew.sh\"",
-            "timeout": 10,
-            "onFailure": "continue"
-          },
-          {
-            "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/page-writes.sh\"",
             "timeout": 15,
             "onFailure": "continue"
@@ -45,58 +33,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|apply_patch",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|apply_patch|Read|Grep|Glob",
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/orchestrator-nocode.sh\"",
-            "timeout": 20,
-            "onFailure": "continue"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash|Read|Grep|Glob",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/orchestrator-allowlist.sh\"",
-            "timeout": 20,
-            "onFailure": "continue"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/orchestrator-guard.sh\"",
-            "timeout": 10,
-            "onFailure": "continue"
-          },
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/comment-guard.sh\"",
-            "timeout": 10,
-            "onFailure": "continue"
-          },
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/retire-guard.sh\"",
-            "timeout": 30,
-            "onFailure": "continue"
-          },
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/board-impact-guard.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool.sh\"",
             "timeout": 60,
-            "onFailure": "continue"
-          },
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/gh-account-guard.sh\"",
-            "timeout": 30,
             "onFailure": "continue"
           }
         ]
@@ -107,13 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/renew.sh\"",
-            "timeout": 10,
-            "onFailure": "continue"
-          },
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/progress.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/post-tool.sh\"",
             "timeout": 10,
             "onFailure": "continue"
           }

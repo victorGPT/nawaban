@@ -194,12 +194,3 @@ def refusal(d):
         path = os.path.join(tool_input.get("path") or cwd, tool_input.get("pattern", "") if tool == "Glob" else "")
         return None if readable(path, cwd) else f"{tool} {tool_input.get('pattern', '')} {tool_input.get('path') or ''}".strip()
     return None
-
-
-if __name__ == "__main__":
-    try:
-        what = refusal(json.load(sys.stdin))
-    except Exception:
-        what = None
-    if what:
-        print(what)

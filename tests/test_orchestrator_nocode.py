@@ -4,7 +4,7 @@ import json, os, shutil, subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HOOK = ROOT / "hooks" / "orchestrator-nocode.sh"
+HOOK = ROOT / "hooks" / "pre-tool.sh"
 
 
 def terminal(tmp_path, role, outside):
@@ -61,8 +61,7 @@ def test_the_orchestrator_keeps_its_own_commands(tmp_path, outside_tmp):
                 "ls 2>/dev/null >&2", "echo x > /dev/null", f"echo x > {scratch}/o.txt", "rg 'sed -i' src", "cat src/a.py | head", "gh pr view 12 # > README.md", "hc send t1 \"$(printf \"状态 > README.md\")\"", "hc send t1 \"`printf \"状态 > README.md\"`\"", "hc send t1 \"$(cat <<'EOF'\n示例 \"echo x > README.md\"\nEOF\n)\"",
                 "hc send t1 '>'", "rg '>' src", "node cli.ts event 9 --body=\"a > src/a.py\"", f"cd {scratch} && echo x > plan.md",
                 f"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: {scratch}/n.md\n+x\n*** End Patch\nEOF"):
-        r = call("Bash", {"command": cmd})
-        assert r.returncode == 0, (cmd, r.stderr)
+        assert "编排者不写代码" not in call("Bash", {"command": cmd}).stderr, cmd
 
 
 def test_a_codex_patch_to_a_repository_file_is_refused(tmp_path, outside_tmp):
@@ -70,6 +69,12 @@ def test_a_codex_patch_to_a_repository_file_is_refused(tmp_path, outside_tmp):
     patch = lambda p: {"command": f"*** Begin Patch\n*** Update File: {p}\n@@\n-x = 1\n+x = 2\n*** End Patch\n"}
     assert refused(call("apply_patch", patch("src/a.py")))
     assert call("apply_patch", patch(str(scratch / "a.py"))).returncode == 0
+
+
+def test_a_patch_whose_text_mentions_a_guarded_command_is_not_a_command(tmp_path, outside_tmp):
+    call, _, _ = terminal(tmp_path, "worker", outside_tmp)
+    for text in ("hc label t1 role=", "gh issue comment 9 --body '进展：x'", "hc kill t1", "gh pr merge 7"):
+        assert call("apply_patch", {"command": f"*** Begin Patch\n*** Update File: a.md\n@@\n+{text}\n*** End Patch\n"}).returncode == 0, text
 
 
 def test_a_subagent_of_the_orchestrator_may_write(tmp_path, outside_tmp):
