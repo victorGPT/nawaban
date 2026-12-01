@@ -53,13 +53,6 @@ function send(path: string, { method = 'GET', headers = {} as Record<string, str
   })
 }
 
-async function eventually<T>(read: () => Promise<T>, done: (got: T) => boolean): Promise<T> {
-  for (const deadline = Date.now() + 5_000; ; await new Promise((r) => setTimeout(r, 10))) {
-    const got = await read()
-    if (done(got) || Date.now() > deadline) return got
-  }
-}
-
 async function create(...argv: string[]) {
   vi.stubEnv('BOARD_URL', `http://127.0.0.1:${port}/api/board`)
   vi.stubEnv('BOARD_TOKEN', SECRET)

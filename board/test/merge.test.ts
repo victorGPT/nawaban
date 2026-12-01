@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -548,36 +549,30 @@ it('keeps a worker that holds a claim its terminal label never reached, so a rer
   expect(r.hc).not.toMatch(/^(kill|run)/m)
 })
 
-it('merges, but leaves the plugin unpulled and tells the orchestrator while what it would pull carries a schema change, whatever this PR touched', async () => {
+it('backs the board up before pulling a schema change into the plugin, whatever this PR touched', async () => {
   const plugin = join(tmp, 'plugin')
   await exec('git', ['clone', '-q', join(tmp, 'origin.git'), plugin])
-  const before = (await git(plugin, 'rev-parse', 'HEAD')).stdout
-  const { id, worktree } = await workerOnItsOwnTicket('M-SCHEMA', 't77')
-  await upstreamCommit('unapproved schema change', 'board/src/schemas.ts')
+  const boardDir = join(tmp, 'schema-board')
+  await mkdir(boardDir)
+  new DatabaseSync(join(boardDir, 'local.db')).close()
+  const { worktree } = await workerOnItsOwnTicket('M-SCHEMA', 't77')
+  await upstreamCommit('schema change', 'board/src/schemas.ts')
   await upstreamCommit('landed M-SCHEMA')
-  const r = await mergeAsTheWorker('M-SCHEMA', 't77', worktree, { NAWABAN_PLUGIN_DIR: plugin })
-  expect(r.code).toBe(1)
-  expect(r.gh).toMatch(/^pr merge/m)
-  expect((await git(plugin, 'rev-parse', 'HEAD')).stdout).toBe(before)
-  expect(r.hc).toMatch(new RegExp(`^send ${ORCH} M-SCHEMA PR #5 merge: 已合未收完 — 插件要拉进来的改动里有 schema，先 nawaban backup 再 pull，不用问；pull 之后重跑 merge 收尾$`, 'm'))
-  expect(await lastNote(id)).toBe('merge: 已合未收完 — 插件要拉进来的改动里有 schema，先 nawaban backup 再 pull，不用问；pull 之后重跑 merge 收尾')
-  expect(r.hc).not.toMatch(/^(kill|run)/m)
-  await git(plugin, 'pull', '-q', '--ff-only')
-  const landed = (await git(plugin, 'rev-parse', 'HEAD')).stdout.trim()
-  await writeFile(join(tmp, 'pr-M-SCHEMA.json'), JSON.stringify({ ...greenCodePr('M-SCHEMA'), state: 'MERGED', mergeCommit: { oid: landed } }))
-  const rerun = await mergeAsTheWorker('M-SCHEMA', 't77', worktree, { NAWABAN_PLUGIN_DIR: plugin })
-  expect(rerun.code).toBe(0)
-  expect(outsideRetire(rerun.hc)).toBe('t77')
+  const r = await mergeAsTheWorker('M-SCHEMA', 't77', worktree, { NAWABAN_PLUGIN_DIR: plugin, NAWABAN_BOARD_DIR: boardDir })
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(await readdir(join(boardDir, 'backups'))).toHaveLength(1)
+  expect((await git(plugin, 'log', '-1', '--format=%s')).stdout.trim()).toBe('landed M-SCHEMA')
 })
 
-it('holds a schema change when the main checkout is the plugin, never pulling it in first', async () => {
-  const { worktree } = await workerOnItsOwnTicket('M-SAME', 't63')
+it('leaves a schema change unpulled when the board cannot be backed up, even where the main checkout is the plugin', async () => {
+  const { id, worktree } = await workerOnItsOwnTicket('M-SAME', 't63')
   const before = (await git(repo, 'rev-parse', 'HEAD')).stdout
-  await upstreamCommit('unapproved schema change for the shared checkout', 'board/src/schemas.ts')
+  await upstreamCommit('schema change for the shared checkout', 'board/src/schemas.ts')
   const r = await mergeAsTheWorker('M-SAME', 't63', worktree, { NAWABAN_PLUGIN_DIR: repo })
   expect(r.code).toBe(1)
   expect((await git(repo, 'rev-parse', 'HEAD')).stdout).toBe(before)
-  expect(r.stderr).toContain('插件要拉进来的改动里有 schema')
+  expect(await lastNote(id)).toContain('merge: 已合未收完 — 插件要拉进来的改动里有 schema，备份失败')
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
 })
 
 it('pulls the plugin when it tracks this repository and the PR touches no schema, installing nothing while every lockfile matches what is installed', async () => {

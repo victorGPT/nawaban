@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
-import { text as wholeOf } from 'node:stream/consumers'
 import type { board, MessageView } from '@vercel/board'
 import { closeTaskOfRootHere, githubIssueOfTask, keyOf, markerOf, PUSHED_AS, repliesIn, repliesOnTheIssue } from './github-tasks.ts'
 import { githubSyncConfig, recordPush } from './github-sync-status.ts'

@@ -12,6 +12,7 @@ import { checksOf, envReachingThisBoardWithoutToken, everyTerminalDispatchedOn, 
 import { githubTokenOf } from './github-account.ts'
 import { mergeGate, projectOf, tasksThePullRequestNames } from './impact.ts'
 import { checkName, checkPassed, checkPending, checkSucceeded, type Check } from './pulls.ts'
+import { copyOfTheBoardIn } from './backup.ts'
 import { DIR } from './server.ts'
 import { all, closeDone, everyActorWhoClaimed, everyReplyOf, forgetTheClaimOf, live, profile, reclaimedIfItLapsedInMyHands, resolve, resultsOf, runVerdictOf, whyNotCloseable } from './tasks.ts'
 import { answer, EXIT, Refused, upstreamAnswer, type Said } from './said.ts'
@@ -275,7 +276,7 @@ async function gateBeforeTheIrreversibleMerge(pr: PullRequest, task: MessageView
   const ci = ciVerdict(pr.statusCheckRollup) ?? (await workflowsOfHeadElseNull(pr))
   if (ci) return ci
   if (!onlyDocs(pr) && !reviewedAtHead(pr)) {
-    return { kind: 'refused', why: `没有对 head ${pr.headRefOid.slice(0, 7)} 的 review 无挡结论：PR 评论里贴一条「Codex review：无挡合并」或「<模型>（effort）评审结论：无挡合并问题」并写上这个 sha` }
+    return { kind: 'refused', why: `没有对 head ${pr.headRefOid.slice(0, 7)} 的 review 无挡结论：评审无挡后跑 gh pr comment ${pr.number} --body "<评审者> review：无挡合并 ${pr.headRefOid}"（结论和 sha 写在同一行）` }
   }
   const unanswered = await cloudCodexFindingsNotAnswered(pr)
   if (unanswered) return unanswered
@@ -388,7 +389,11 @@ async function pluginHoldElsePull(did: string[]): Promise<Outcome | null> {
   const incoming = await stdoutOrNullOnFailure('git', ['-C', plugin, 'diff', '--name-only', 'HEAD', 'origin/main'])
   if (incoming === null) return { kind: 'mergedButUnfinished', left: '读不到插件要拉进来的改动' }
   if (incoming.split('\n').some((path) => path === SCHEMA_FILE || path.includes('migrat'))) {
-    return { kind: 'mergedButUnfinished', left: '插件要拉进来的改动里有 schema，先 nawaban backup 再 pull，不用问；pull 之后重跑 merge 收尾' }
+    try {
+      did.push(`插件改动里有 schema，已备份到 ${await copyOfTheBoardIn(DIR)}`)
+    } catch (error) {
+      return { kind: 'mergedButUnfinished', left: `插件要拉进来的改动里有 schema，备份失败：${failureOf(error)}` }
+    }
   }
   const failed = await failureElseNull('git', ['-C', plugin, 'merge', '-q', '--ff-only', 'origin/main'])
   if (failed) return { kind: 'mergedButUnfinished', left: `插件 pull 失败：${failed}` }
