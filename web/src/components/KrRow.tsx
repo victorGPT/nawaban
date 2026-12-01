@@ -1,7 +1,7 @@
 import { Show } from 'solid-js'
 import { Lamp, type LampTone } from './Lamp'
 
-export type KrFace = { name: string; status: string; reading: string; measured: boolean; target: string; gap: string | null }
+export type KrFace = { name: string; status: string; reading: string; measured: boolean; target: string; note: string | null }
 
 const TONES: Record<string, LampTone> = { met: 'met', missed: 'missed', stale: 'stopped' }
 
@@ -12,7 +12,7 @@ export function KrRow(props: { kr: KrFace }) {
       <Lamp tone={TONES[k().status] ?? 'off'} />
       <span data-kr-name>
         {k().name}
-        <Show when={k().status === 'missed' && k().gap}>{(gap) => <small>{gap()}</small>}</Show>
+        <Show when={k().note}>{(note) => <small>{note()}</small>}</Show>
       </span>
       <span data-kr-reading data-measured={k().measured || undefined}>
         <b>{k().reading}</b>
