@@ -2,23 +2,22 @@ import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve as absolute } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { block, board, type MessageView } from '@vercel/board'
 import { checkValue } from '@vercel/board/schemas'
 import { accountElseNull, FENCED_OR_COMMENTED_EXAMPLE_UNCLOSED_RUNS_TO_THE_END } from './github-account.ts'
 import { githubIssueOfTask } from './github-tasks.ts'
-import { projectOfThisRepository, reposReadOnEveryUseSoEditsNeedNoRestart } from './repos.ts'
+import { projectOfThisRepository, repositoryOfProject } from './repos.ts'
 import { SCHEMAS } from './schemas.ts'
-import { boardDirAsConfiguredWhenAsked } from './server.ts'
+import { boardDirAsConfiguredWhenAsked, mainCheckoutRealPathOf, PROBE_TIMEOUT_MS, stdoutOrNullOnFailure } from './host.ts'
 import { byTier } from './priority.ts'
 import { all, everyReplyOf, key, labelTerminalThePanelReadsWhileClaimed, live, profile, resolve, row, sessionProfile, state, tiersAcrossEveryProjectSoATicketBlockingAnotherProjectsRisesToo } from './tasks.ts'
 import { answer, EXIT, Refused, type Said } from './said.ts'
 
 const exec = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
-const PROBE_TIMEOUT_MS = 10_000
 const WORKER_NAME_CHARS = 32
 const WORKER_NAME = new RegExp(`^[a-z0-9_-]{1,${WORKER_NAME_CHARS}}$`)
 const PARSE_ARGS_MISTAKES = ['ERR_PARSE_ARGS_UNKNOWN_OPTION', 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE']
@@ -69,24 +68,6 @@ type Args = { ref: string | undefined; name: string | undefined; brief: string; 
 type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null; body: string; before: Before | null }
 type Worktree = { path: string; branch: string; branchIsNew: boolean }
 export type Terminal = { address: string; name?: string; state?: string; status?: { state?: string }; status_ms?: number; cwd?: string; foreground?: { cwd?: string; pid?: number }; argv?: string[]; labels?: Record<string, string> }
-
-export async function stdoutOrNullOnFailure(cmd: string, args: string[]): Promise<string | null> {
-  try {
-    return (await exec(cmd, args, { timeout: PROBE_TIMEOUT_MS })).stdout
-  } catch {
-    return null
-  }
-}
-
-export async function mainCheckoutRealPathOf(dir: string): Promise<string | null> {
-  const common = await stdoutOrNullOnFailure('git', ['-C', dir, 'rev-parse', '--git-common-dir'])
-  return common === null ? null : dirname(await realpath(absolute(dir, common.trim())))
-}
-
-export async function repositoryOfProject(project: string): Promise<string | null> {
-  const path = (await reposReadOnEveryUseSoEditsNeedNoRestart(boardDirAsConfiguredWhenAsked()))[project]
-  return path ? mainCheckoutRealPathOf(path) : null
-}
 
 export async function terminalOf(address: string): Promise<Terminal | null> {
   const got = await stdoutOrNullOnFailure('hc', ['get', address, '--json'])

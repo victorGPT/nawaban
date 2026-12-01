@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto'
-import { block, BoardError, type board, type MessageView } from '@vercel/board'
+import { type board, type MessageView } from '@vercel/board'
 import { requestsLetInBetweenStretches } from './turns.ts'
 
 type Person = ReturnType<typeof board>

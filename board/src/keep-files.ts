@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs'
 import { chmod, copyFile, lstat, mkdir, readdir, readlink, rename, symlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { stdoutOrNullOnFailure } from './dispatch.ts'
+import { stdoutOrNullOnFailure } from './host.ts'
 
 const INSTALLED_OR_CACHED_SO_MADE_AGAIN = new Set(['node_modules', '.next', 'dist', '__pycache__', '.venv', '.pytest_cache', '.mypy_cache', '.ruff_cache'])
 const HUSKY_INSTALLED = join('.husky', '_')
