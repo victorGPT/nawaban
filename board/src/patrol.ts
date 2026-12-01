@@ -4,12 +4,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { board } from '@vercel/board'
-import { liveOrchestratorInRepository, workerProfileOf } from './dispatch.ts'
+import { liveOrchestratorInRepository, liveTerminalsElseNullUnread, screenOf, sentTo, SITTING_AT_THE_PROMPT, terminalOf, workerProfileOf } from './terminals.ts'
 import { reposReadOnEveryUseSoEditsNeedNoRestart } from './repos.ts'
 import { retiringByItselfIsOff } from './owed.ts'
 import { short } from './orchestrator.ts'
 import { boardData, tasksOf } from './views.ts'
-import { mainCheckoutRealPathOf, stdoutOrNullOnFailure } from './host.ts'
+import { mainCheckoutRealPathOf } from './host.ts'
 
 const exec = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
@@ -23,8 +23,6 @@ type Row = {
   progress?: { body: string } | null
   unclaimed_dispatch?: { terminal: string; at: number } | null
 }
-type Listed = { address: string; state?: string }
-type Seen = { status?: { state?: string; msg?: string } | null; status_ms?: number | null }
 type Kind = '卡住' | '没领' | '掉线'
 type Finding = { project: string; task: string; terminal: string; kind: Kind; minutes: number; last: string }
 type Reported = Record<string, Kind>
@@ -40,25 +38,12 @@ const MINUTE_MS = 60_000
 const RETIRING_ONE_REPOSITORY_AT_MOST_MS = 8 * MINUTE_MS
 const STUCK_AFTER_IDLE_MINUTES = 15
 const UNCLAIMED_AFTER_MINUTES = 10
-const HC_WORDS_FOR_SITTING_AT_THE_PROMPT = new Set(['idle', 'done'])
 const SAID_BLOCKED_ON_THE_TICKET = /受阻/
 const LAST_LINE_CHARS = 80
 const SAYS_SOMETHING = /[\p{L}\p{N}]/u
 const REPORTED_FILE = 'patrol-reported.json'
 
-async function hcJson<T>(args: string[]): Promise<T | null> {
-  const out = await stdoutOrNullOnFailure('hc', args)
-  try {
-    return out === null ? null : (JSON.parse(out) as T)
-  } catch {
-    return null
-  }
-}
-
-async function screenTail(terminal: string): Promise<string[]> {
-  const read = await hcJson<{ text?: string }>(['read', terminal, '--json'])
-  return (read?.text ?? '').split('\n').filter((l) => SAYS_SOMETHING.test(l))
-}
+const screenTail = async (terminal: string) => (await screenOf(terminal)).split('\n').filter((l) => SAYS_SOMETHING.test(l))
 
 async function findingOf(project: string, row: Row, live: Set<string>, holding: Set<string>, now: number): Promise<Look> {
   const at = (terminal: string, kind: Kind, minutes: number, last = '') => ({ project, task: row.id, terminal, kind, minutes, last })
@@ -70,18 +55,18 @@ async function findingOf(project: string, row: Row, live: Set<string>, holding: 
   }
   if (!row.terminal) return null
   if (!live.has(row.terminal)) return heldTicketState(row, null) === 'stopped' ? at(row.terminal, '掉线', 0) : null
-  const seen = await hcJson<Seen>(['get', row.terminal, '--json'])
+  const seen = await terminalOf(row.terminal)
   if (!seen) return { unread: problemKey({ project, task: row.id, terminal: row.terminal }) }
   const word = seen.status?.state ?? ''
   const minutes = seen.status_ms ? Math.floor((now - seen.status_ms) / MINUTE_MS) : 0
   if (word === 'working') return null
-  const window = { status: HC_WORDS_FOR_SITTING_AT_THE_PROMPT.has(word) ? 'idle' : word }
+  const window = { status: SITTING_AT_THE_PROMPT.includes(word) ? 'idle' : word }
   const stuck = heldTicketState(row, window) === 'stopped' && minutes >= STUCK_AFTER_IDLE_MINUTES && !SAID_BLOCKED_ON_THE_TICKET.test(row.progress?.body ?? '')
   return stuck ? at(row.terminal, '卡住', minutes, short(seen.status?.msg || (await screenTail(row.terminal)).at(-1) || '', LAST_LINE_CHARS)) : null
 }
 
 async function lastLineOf(terminal: string): Promise<string> {
-  const seen = await hcJson<Seen>(['get', terminal, '--json'])
+  const seen = await terminalOf(terminal)
   return short(seen?.status?.msg || (await screenTail(terminal)).at(-1) || '', LAST_LINE_CHARS)
 }
 
@@ -108,7 +93,7 @@ async function rememberWhole(dir: string, reported: Reported) {
 
 async function delivered(team: Team, f: Finding, orch: string | null): Promise<boolean> {
   const line = patrolLine(f)
-  if (orch && (await stdoutOrNullOnFailure('hc', ['send', orch, line])) !== null) return true
+  if (orch && (await sentTo(orch, line))) return true
   const task = (await tasksOf(team, f.project)).find((m) => (m.labels.key ?? `#${m.id}`) === f.task)
   if (!task) return false
   await team.reply(task.id, line)
@@ -118,7 +103,7 @@ async function delivered(team: Team, f: Finding, orch: string | null): Promise<b
 async function assignmentsOfGoneWorkersBackToThePool(team: Team, project: string, rows: Row[], live: Set<string>, log: (line: string) => void) {
   const leftBehind = new Set(rows.filter((r) => !r.session && r.unclaimed_dispatch && !live.has(r.unclaimed_dispatch.terminal)).map((r) => r.id))
   if (!leftBehind.size) return
-  const running = await Promise.all([...live].map((address) => hcJson<Parameters<typeof workerProfileOf>[0]>(['get', address, '--json'])))
+  const running = await Promise.all([...live].map((address) => terminalOf(address)))
   if (running.includes(null)) return log(`巡检：${project} 有终端读不到，这一轮不把指派放回池子`)
   const profilesStillRunning = new Set(running.map((t) => workerProfileOf(t!)))
   for (const task of await tasksOf(team, project)) {
@@ -132,9 +117,9 @@ async function assignmentsOfGoneWorkersBackToThePool(team: Team, project: string
 }
 
 export async function patrolOnce(team: Team, dir: string, now = Date.now(), log: (line: string) => void = () => {}) {
-  const listed = await hcJson<{ terminals?: Listed[] }>(['ls', '--json'])
-  if (!listed?.terminals) return log('巡检：hc ls 读不到，这一轮跳过')
-  const live = new Set(listed.terminals.filter((t) => t.state === 'live').map((t) => t.address))
+  const listed = await liveTerminalsElseNullUnread()
+  if (!listed) return log('巡检：hc ls 读不到，这一轮跳过')
+  const live = new Set(listed.map((t) => t.address))
   const before = await reportedBefore(dir)
   const after: Reported = {}
   for (const [project, checkout] of Object.entries(await reposReadOnEveryUseSoEditsNeedNoRestart(dir))) {

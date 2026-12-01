@@ -5,7 +5,8 @@ import { basename, dirname, join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { board, type MessageView } from '@vercel/board'
 import { accountElseNull } from './github-account.ts'
-import { msOf, principalOfThisBoardToken, REDISPATCH_SUFFIX, removedWorktreeOf, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf, type Terminal } from './dispatch.ts'
+import { msOf, principalOfThisBoardToken, REDISPATCH_SUFFIX, removedWorktreeOf, ticketOfTheWorktreeNamed } from './dispatch.ts'
+import { liveTerminalsElseNullUnread, SITTING_AT_THE_PROMPT, terminalOf, workerProfileOf, type Terminal } from './terminals.ts'
 import { all, everyReplyOf, key, live, profile, state } from './tasks.ts'
 import { answer, EXIT, Refused, type Said } from './said.ts'
 import { typedInTheBoxOf } from './input-box.ts'
@@ -18,7 +19,6 @@ import { boardDirAsConfiguredWhenAsked, mainCheckoutRealPathOf, stdoutOrNullOnFa
 const exec = promisify(execFile)
 const AGENT_PROGRAMS = ['claude', 'codex', 'agy']
 const BRIEF_DISPATCH_STARTS_A_WORKER_WITH = /^(?:\/pstack:poteto-mode )?(?:Read .+ before anything else\.\n)?任务：([^\s（]+)/
-const SITTING_AT_THE_PROMPT = ['done', 'idle']
 const CLOSE_CONFIRM_TRIES = 30
 const CLOSE_CONFIRM_PAUSE_MS = 500
 const RETRY_PAUSES_MS = [1_000, 2_000, 4_000, 8_000, 16_000]
@@ -34,12 +34,11 @@ const EVERY_PULL_REQUEST_LISTED_AT_MOST_BYTES = 16 * 1024 * 1024
 const NOT_AN_ANCESTOR = 1
 const CLOSED_FOR_GOOD = ['completed', 'canceled']
 
-type Window = Terminal & { pid?: number; parent?: string | null; records?: Record<string, { state?: string }> | null }
 type Open = { task: MessageView; dispatch: { terminal: string; at: string } | null }
-type Surroundings = { root: string; windows: Window[]; open: Open[]; discardDraft: boolean }
+type Surroundings = { root: string; windows: Terminal[]; open: Open[]; discardDraft: boolean }
 type Reason = { why: string; mayPass: boolean; onlyIgnoredFiles?: true }
 type Standing = 'notAWorker' | 'holdsTickets' | 'settled'
-type Verdict = { window: Window; kept: Reason | null; worktree: string | null; standing: Standing; leaves?: string }
+type Verdict = { window: Terminal; kept: Reason | null; worktree: string | null; standing: Standing; leaves?: string }
 
 const lasting = (why: string): Reason => ({ why, mayPass: false })
 const passing = (why: string): Reason => ({ why, mayPass: true })
@@ -49,10 +48,9 @@ const pause = (ms: number) => new Promise((wake) => setTimeout(wake, ms))
 const git = (dir: string, ...args: string[]) => stdoutOrNullOnFailure('git', ['-C', dir, ...args])
 const failureElseNull = (cmd: string, args: string[]) => exec(cmd, args, { timeout: ONE_COMMAND_AT_MOST_MS }).then(() => null, (error) => String(error.stderr || error.message).trim())
 
-async function liveWindows(): Promise<Window[]> {
-  const listed = await stdoutOrNullOnFailure('hc', ['ls', '--json'])
-  if (listed === null) throw new Refused('hc ls 读不到，什么都没收')
-  const live = (JSON.parse(listed).terminals as Window[]).filter((t) => t.state === 'live')
+async function liveWindows(): Promise<Terminal[]> {
+  const live = await liveTerminalsElseNullUnread()
+  if (live === null) throw new Refused('hc ls 读不到，什么都没收')
   return Promise.all(live.map(async (t) => ({ ...t, ...(await terminalOf(t.address)) })))
 }
 
@@ -72,10 +70,10 @@ const agentStartedBy = (argv: string[] = []) => {
   const program = argv[0] === 'env' ? argv.slice(1).find((a) => !a.includes('=')) : argv[0]
   return program && AGENT_PROGRAMS.includes(basename(program)) ? basename(program) : null
 }
-const briefedTicketOf = (w: Window) => BRIEF_DISPATCH_STARTS_A_WORKER_WITH.exec(w.argv?.at(-1) ?? '')?.[1] ?? null
-const inTheWorktreeDispatchNamedAfterIt = (w: Window, root: string) => !!w.name && w.cwd === join(dirname(root), `${basename(root)}-${w.name}`)
+const briefedTicketOf = (w: Terminal) => BRIEF_DISPATCH_STARTS_A_WORKER_WITH.exec(w.argv?.at(-1) ?? '')?.[1] ?? null
+const inTheWorktreeDispatchNamedAfterIt = (w: Terminal, root: string) => !!w.name && w.cwd === join(dirname(root), `${basename(root)}-${w.name}`)
 
-async function worktreeOf(w: Window, root: string): Promise<{ worktree: string | null } | null> {
+async function worktreeOf(w: Terminal, root: string): Promise<{ worktree: string | null } | null> {
   if (!w.cwd) return null
   if (removedWorktreeOf(root, w.cwd)) return { worktree: null }
   if (!existsSync(w.cwd) || (await mainCheckoutRealPathOf(w.cwd)) !== root) return null
@@ -192,7 +190,7 @@ async function claimEndsSinceDispatch(o: Open): Promise<string | null> {
   }
 }
 
-async function ticketNotSettledElseNull(w: Window, open: Open[]): Promise<string | null> {
+async function ticketNotSettledElseNull(w: Terminal, open: Open[]): Promise<string | null> {
   const as = workerProfileOf(w)
   const itsProfile = (actor: string | null | undefined) => !!as && actor?.split(/[+:]/).at(-1) === as
   const briefed = briefedTicketOf(w)
@@ -216,7 +214,7 @@ async function ticketNotSettledElseNull(w: Window, open: Open[]): Promise<string
   return null
 }
 
-async function sitsIn(w: Window, worktree: string): Promise<boolean> {
+async function sitsIn(w: Terminal, worktree: string): Promise<boolean> {
   for (const dir of [w.cwd, w.foreground?.cwd]) {
     if (dir && existsSync(dir) && `${await realpath(dir)}/`.startsWith(`${worktree}/`)) return true
   }
@@ -224,9 +222,9 @@ async function sitsIn(w: Window, worktree: string): Promise<boolean> {
 }
 
 async function verdictOn(named: string, s: Surroundings): Promise<Verdict> {
-  const full = (await terminalOf(named)) as Window | null
+  const full = await terminalOf(named)
   const address = full?.address ?? named
-  const window: Window = { ...(s.windows.find((x) => x.address === address) ?? { address }), ...full }
+  const window: Terminal = { ...(s.windows.find((x) => x.address === address) ?? { address }), ...full }
   const keep = (kept: string | Reason, worktree: string | null = null, standing: Standing = 'notAWorker'): Verdict => ({ window, kept: typeof kept === 'string' ? lasting(kept) : kept, worktree, standing })
   if (!full && s.windows.some((x) => x.address === address || x.name === named)) return keep(passing('hc 读不到它'))
   if (!full || window.state !== 'live') return keep('不是在跑的终端')
@@ -333,7 +331,7 @@ async function worktreeLeftOnceRetriedElseNull(worktree: string, root: string, u
 
 async function closeThenRemoveElseWhyNot(v: Verdict, root: string, until: number): Promise<Reason | null> {
   const { address } = v.window
-  const now = (await terminalOf(address)) as Window | null
+  const now = await terminalOf(address)
   if (!now || now.pid !== v.window.pid) return passing('核过之后终端里换了进程')
   const unkilled = await failureElseNull('hc', ['kill', address])
   const stillOpen = unkilled && (await terminalOf(address))?.state !== 'finished'
@@ -431,7 +429,7 @@ async function dispatchedWorktrees(root: string): Promise<string[]> {
   return dispatched
 }
 
-async function dispatchedWorktreesNobodySitsIn(root: string, windows: Window[]): Promise<string[]> {
+async function dispatchedWorktreesNobodySitsIn(root: string, windows: Terminal[]): Promise<string[]> {
   const empty: string[] = []
   for (const path of await dispatchedWorktrees(root)) {
     const sits = await Promise.all(windows.map((w) => sitsIn(w, path)))
@@ -488,7 +486,7 @@ async function dueElseNull(v: Verdict, root: string, tickets: Tickets): Promise<
   return v.kept || !v.worktree ? v : { ...v, kept: await notMergedElseNull(v.worktree, root) }
 }
 
-async function dueVerdicts(windows: Window[], s: Surroundings, yes: boolean, tickets: Tickets, toldToStop: () => boolean): Promise<Verdict[]> {
+async function dueVerdicts(windows: Terminal[], s: Surroundings, yes: boolean, tickets: Tickets, toldToStop: () => boolean): Promise<Verdict[]> {
   const verdicts: Verdict[] = []
   for (const w of windows) {
     if (toldToStop()) break
