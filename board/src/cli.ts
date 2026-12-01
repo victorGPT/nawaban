@@ -349,7 +349,9 @@ async function runCommand(argv: string[]): Promise<number> {
   if (!Object.hasOwn(COMMANDS, word)) return noSuchVerb(word)
   const command = COMMANDS[word]!
   if (!command.helpIsUpstreams && asksForHelp(rest)) return printed(helpOf(command))
-  return command.run(rest)
+  const code = await command.run(rest)
+  if (code === MISUSE && command.group !== '本机服务' && !command.helpIsUpstreams && !rest.includes('--json')) process.stderr.write(helpOf(command).join('\n') + '\n')
+  return code
 }
 
 const argv = process.argv.slice(2)

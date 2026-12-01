@@ -18,6 +18,7 @@ type Team = ReturnType<typeof board>
 type Thread = Awaited<ReturnType<Team['thread']>>
 type Newest = { blocks: { schema: string }[]; text: string }
 
+const SENTENCE_NO_KIND_IS_SPELLED_LIKE = /\s|[^\x00-\x7f]/
 const KINDS = ['note', 'decision', 'link', 'ask', 'wait', 'resolve', 'impact', 'result'] as const
 type Kind = (typeof KINDS)[number]
 const HOLD_FOR_PERSON = 'needs_input'
@@ -160,10 +161,21 @@ const oldBodyLines = (body: string | undefined, key: string) => [...(body ?? '')
 const verdictWithItsConsequences = (verdict: string | undefined, consequences: string | undefined) =>
   verdict && consequences ? `${verdict}\n影响：${consequences}` : verdict
 
+const CHINESE_LABEL_AFTER_A_BREAK = /(?<=[。；;！!？?\s])(背景|决定|否决方案|影响)(?=[:：])/g
+const SAYS_WHICH_PART_IS_THE_VERDICT = /^\s*(?:决定|Decision|Verdict)\s*[:：]/m
+const STARTS_WITH_A_LABEL = /^\s*(?:背景|否决方案|影响|Context|Question|Rejected|Consequences)\s*[:：]/
+
+function eachPartOnItsOwnLine(body: string): string {
+  const labelsWrittenOnce = [...` ${body}`.matchAll(CHINESE_LABEL_AFTER_A_BREAK)].map((m) => m[1]).filter((label) => label !== '否决方案')
+  const alreadyInLinesOrQuotesALabel = body.trim().includes('\n') || new Set(labelsWrittenOnce).size < labelsWrittenOnce.length
+  const parts = alreadyInLinesOrQuotesALabel ? body : body.replace(CHINESE_LABEL_AFTER_A_BREAK, '\n$1')
+  return SAYS_WHICH_PART_IS_THE_VERDICT.test(parts) || STARTS_WITH_A_LABEL.test(parts) ? parts : `决定：${parts}`
+}
+
 async function decision(e: Event): Promise<number> {
-  const { a } = e
+  const a = { ...e.a, body: eachPartOnItsOwnLine(e.a.body ?? '') }
   const missing = [['背景', oldBodyLines(a.body, '背景|Context|Question')[0]], ['决定', oldBodyLines(a.body, '决定|Decision|Verdict')[0]]].filter(([, v]) => !v).map(([k]) => k)
-  if (missing.length) refuse(`decision 正文缺 ${missing.join('、')}：每项单独一行，写成 背景：…⏎决定：…⏎否决方案：…（可选 影响：…）`)
+  if (missing.length) refuse(`decision 正文缺 ${missing.join('、')}：写成 决定：… 背景：… 否决方案：…（可选 影响：…）`)
   const value = checkedBeforeAnythingLands('nawaban-decision@1', {
     question: oldBodyLines(a.body, '背景|Context|Question')[0],
     verdict: verdictWithItsConsequences(oldBodyLines(a.body, '决定|Decision|Verdict')[0], oldBodyLines(a.body, '影响|Consequences')[0]),
@@ -174,8 +186,19 @@ async function decision(e: Event): Promise<number> {
   return 'why' in value ? refuse(`${value.why} (正文写 决定：、背景：、否决方案：，可选 影响：；Decision:/Context:/Rejected:、Question:/Verdict: 照样收)`) : e.reply(value.text)
 }
 
+const PR_URL_ALONE_OR_AFTER_ITS_NUMBER = /^(?:PR\s*#?\d+\s+)?(https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+)$/i
+const URL_ALONE = /^https?:\/\/\S+$/
+const COMMIT_ALONE = /^[0-9a-f]{7,40}$/
+
+function withThePrefixItsShapeImplies(body: string): string {
+  const pr = PR_URL_ALONE_OR_AFTER_ITS_NUMBER.exec(body)?.[1]
+  if (pr) return `pr:${pr}`
+  if (URL_ALONE.test(body)) return `artifact:${body}`
+  return COMMIT_ALONE.test(body) ? `commit:${body}` : body
+}
+
 async function link(e: Event): Promise<number> {
-  const [, linkKind, ref] = /^(\w+):(.+)$/s.exec(e.a.body ?? '') ?? []
+  const [, linkKind, ref] = /^(\w+):(.+)$/s.exec(withThePrefixItsShapeImplies((e.a.body ?? '').trim())) ?? []
   const value = checkedBeforeAnythingLands('nawaban-link@1', { kind: linkKind, ref })
   return 'why' in value ? refuse(`${value.why} (正文 pr:<url>, commit:<sha>, artifact:<ref>, adr:<ref>)`) : e.reply(value.text)
 }
@@ -309,14 +332,15 @@ export function event(argv: string[], run: Run, team: Team): Promise<number> {
     if (kindWord !== undefined && values.kind !== undefined && kindWord !== values.kind) {
       refuse(`类给了两次且不一致：位置参数 ${kindWord}，--kind ${values.kind}`, 2)
     }
-    const kind = (kindWord ?? values.kind) as Kind
+    const sentenceWithNoKindIsANote = kindWord !== undefined && values.kind === undefined && bodyWord === undefined && SENTENCE_NO_KIND_IS_SPELLED_LIKE.test(kindWord)
+    const kind = (sentenceWithNoKindIsANote ? 'note' : (kindWord ?? values.kind)) as Kind
     if (!ref || extra.length || !KINDS.includes(kind)) refuse(USAGE, 2)
     const file = values['body-file']
     if (file !== undefined) {
       const fromStdin = commandLine(['event', ref, kind, BODY_FROM_STDIN, ...optionWordsBut(tokens, [...THE_OLD_FLAGS_A_POSITIONAL_REPLACES, 'body-file'])])
       refuse('event 不收 --body-file：正文写 - 从标准输入读', 2, `改用：${fromStdin} < ${shellWord(file)}`)
     }
-    const body = await bodyFrom(bodyWord, values.body, undefined)
+    const body = await bodyFrom(sentenceWithNoKindIsANote ? kindWord : bodyWord, values.body, undefined)
     if (values.kind !== undefined || values.body !== undefined) {
       pointAt(withBody(['event', ref, kind], values.body ?? bodyWord, optionWordsBut(tokens, THE_OLD_FLAGS_A_POSITIONAL_REPLACES)))
     }

@@ -134,10 +134,52 @@ it('refuses a card longer than the decision-maker reads, and writes nothing', as
   expect(await taskWithEachReplysBlocks(id)).toMatchObject({ state: 'ready', blocked: null, replies: [] })
 })
 
-it('says how to write a decision whose labels share one line', async () => {
+it.each([
+  ['背景：x 决定：y 否决方案：a 否决方案：b', { question: 'x', verdict: 'y', rejected: ['a', 'b'], by: 'agent' }],
+  ['背景：x 决定：y 否决方案：z', { question: 'x', verdict: 'y', rejected: ['z'], by: 'agent' }],
+  ['不写「挡合并」，取代旧的一条。背景：第三次返工。否决方案：保留，两种打架。', { question: '第三次返工。', verdict: '不写「挡合并」，取代旧的一条。', rejected: ['保留，两种打架。'], by: 'agent' }],
+])('takes a decision whose labels share one line: %s', async (body, data) => {
   const id = await newTask()
-  const oneLine = await nawaban('event', id, 'decision', '背景：x 决定：y 否决方案：z')
-  expect([oneLine.code, oneLine.err]).toEqual([1, expect.stringContaining('decision 正文缺 决定：每项单独一行')])
+  expect((await nawaban('event', id, 'decision', body)).code).toBe(0)
+  expect((await team.thread(id)).replies[0]!.blocks[0]!.data).toEqual(data)
+})
+
+it('keeps the labels a decision quotes inside one of its lines', async () => {
+  const id = await newTask()
+  expect((await nawaban('event', id, 'decision', '背景：统一模板\n决定：保留模板中的 背景：、决定： 字段\n否决方案：删除模板')).code).toBe(0)
+  expect((await team.thread(id)).replies[0]!.blocks[0]!.data).toMatchObject({ verdict: '保留模板中的 背景：、决定： 字段' })
+})
+
+it('still refuses a decision that gives no 背景', async () => {
+  const none = await nawaban('event', await newTask(), 'decision', '决定：y')
+  expect([none.code, none.err]).toEqual([1, expect.stringContaining('decision 正文缺 背景')])
+})
+
+it('takes a sentence with no kind as a note, and refuses a misspelled kind', async () => {
+  const id = await newTask()
+  expect((await nawaban('event', id, '已完成：一半 / 下一步：另一半')).code).toBe(0)
+  expect((await taskWithEachReplysBlocks(id)).replies).toEqual(['已完成：一半 / 下一步：另一半'])
+  expect((await nawaban('event', id, 'decison')).code).toBe(2)
+  expect((await nawaban('event', id, 'decison', '决定：y')).code).toBe(2)
+  expect((await taskWithEachReplysBlocks(id)).replies).toHaveLength(1)
+})
+
+it.each([
+  ['https://github.com/acme/web/pull/1', { kind: 'pr', ref: 'https://github.com/acme/web/pull/1' }],
+  ['PR #1 https://github.com/acme/web/pull/1', { kind: 'pr', ref: 'https://github.com/acme/web/pull/1' }],
+  ['https://example.com/a', { kind: 'artifact', ref: 'https://example.com/a' }],
+  ['d51e1c1', { kind: 'commit', ref: 'd51e1c1' }],
+])('takes a link whose shape says what it is: %s', async (body, data) => {
+  const id = await newTask()
+  expect((await nawaban('event', id, 'link', body)).code).toBe(0)
+  expect((await team.thread(id)).replies[0]!.blocks[0]!.data).toEqual(data)
+})
+
+it('refuses a link with words beside it rather than drop them', async () => {
+  const id = await newTask()
+  expect((await nawaban('event', id, 'link', 'PR #1 https://github.com/acme/web/pull/1 ；等批')).code).toBe(1)
+  expect((await nawaban('event', id, 'link', 'PR #1')).code).toBe(1)
+  expect((await taskWithEachReplysBlocks(id)).replies).toEqual([])
 })
 
 it('says what to do when an ask lands on a ticket that is closed or that another window holds', async () => {
