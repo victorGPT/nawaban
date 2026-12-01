@@ -102,7 +102,7 @@ it('reads a Codex session found by the start of its thread id, and nothing when 
 
 it('has nothing to say for a session whose transcript is not on this machine', async () => {
   vi.stubEnv('CLAUDE_CONFIG_DIR', await mkdtemp(join(tmpdir(), 'nawaban-empty-')))
-  expect(await narrationOf([held(0, null), held(0, null, 'victor')], T0 + 100)).toEqual([])
+  expect(await narrationOf([held(0, null), held(0, null, 'agy-12345678'), held(0, null, 'victor')], T0 + 100)).toEqual([])
 })
 
 it('names an edited file from the checkout the session started in, wherever the shell stood, and leaves out files outside it', async () => {

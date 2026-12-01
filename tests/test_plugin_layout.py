@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFESTS = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]
+MANIFESTS = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json"]
 
 
 @pytest.mark.parametrize("manifest", MANIFESTS)

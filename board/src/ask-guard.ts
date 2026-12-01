@@ -23,7 +23,7 @@ type Reading =
 const REQUEST = 'nawaban-ask-request@1'
 const REQUEST_NAME = 'nawaban-ask-request'
 const HOLDS_ALREADY_WAITING_ON_A_PERSON = new Set(['awaiting_approval', 'needs_input'])
-const AGENT_OF_THE_SESSION_BY_ITS_MARK = [['CODEX_THREAD_ID', 'cx']] as const
+const AGENT_OF_THE_SESSION_BY_ITS_MARK = [['CODEX_THREAD_ID', 'cx'], ['ANTIGRAVITY_CONVERSATION_ID', 'agy']] as const
 const SAMPLE = block(REQUEST, {
   ticket: '<票>',
   decision: '<要决策者定的事>',

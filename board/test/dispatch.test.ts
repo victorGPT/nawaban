@@ -326,6 +326,8 @@ it.each([
   { agent: ['--agent', 'claude'], model: ['--model', 'sonnet'], starts: 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n row-claude --model sonnet /pstack:poteto-mode 任务：row-claude\n' },
   { agent: ['--agent', 'codex'], model: [], starts: 'codex 任务：row-codex\n' },
   { agent: ['--agent', 'codex'], model: ['--model', 'gpt-5.5'], starts: 'codex -m gpt-5.5 任务：row-codex-m\n' },
+  { agent: ['--agent', 'agy'], model: [], starts: 'agy -i 任务：row-agy\n' },
+  { agent: ['--agent', 'agy'], model: ['--model', 'gemini-4'], starts: 'agy --model gemini-4 -i 任务：row-agy-m\n' },
 ])('starts $starts', async ({ agent, model, starts }) => {
   const name = starts.slice(starts.indexOf('任务：') + 3, -1)
   const r = await dispatchInTheRepositoryAsWindowAaaa1111(['--name', name, ...agent, ...model, '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1', CLAUDE_CONFIG_DIR: '/nowhere' })
@@ -349,7 +351,7 @@ it('refuses --agent with no value as a usage mistake', async () => {
 it('refuses an agent it has no row for, and starts nothing', async () => {
   const r = await dispatchInTheRepositoryAsWindowAaaa1111(['--name', 'row-gemini', '--agent', 'gemini', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1' })
   expect(r.code).toBe(2)
-  expect(r.stderr).toContain('--agent claude|codex')
+  expect(r.stderr).toContain('--agent claude|codex|agy')
   expect(r.hc).toBe('')
   expect(existsSync(join(tmp, 'repo-row-gemini'))).toBe(false)
 })
