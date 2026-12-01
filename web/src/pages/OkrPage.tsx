@@ -12,7 +12,7 @@ import { ProjectPicker } from '../components/ProjectPicker'
 
 const O = OKR_WORDS.zh
 
-const faceOf = (k: KrRow): KrFace => ({ name: k.name, status: k.status, reading: k.measured ? k.value : O.status[k.status], measured: k.measured, target: k.target, gap: k.gap })
+const faceOf = (k: KrRow): KrFace => ({ name: k.name, status: k.status, reading: k.measured ? k.value : O.status[k.status], measured: k.measured, target: k.target, note: k.status === 'missed' ? k.gap : k.status === 'undecided' ? [O.status.undecided, k.sample].filter(Boolean).join(' · ') : null })
 
 export function OkrPage(props: { project: string; projects: string[]; onPick: (name: string) => void; changes: number; onRetry: () => void }) {
   const [okr, setOkr] = createSignal<{ of: string; reading: unknown; failure: Failure | null } | null>(null)
