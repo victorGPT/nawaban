@@ -12,4 +12,4 @@ GitHub writes (pushes, `gh pr create`, comments, merges) in this repository go o
 
 github-account: victorGPT
 
-How to use the board (rules, verbs, events, triage, wayfinder maps) is in the `nawaban` skill, [`skills/nawaban/SKILL.md`](../../skills/nawaban/SKILL.md).
+How to use the board (rules, verbs, events, triage) is in the `nawaban` skill, [`skills/nawaban/SKILL.md`](../../skills/nawaban/SKILL.md).

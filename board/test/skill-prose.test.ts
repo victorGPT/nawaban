@@ -10,7 +10,7 @@ const CHARS_AT_MOST = {
   chinese: { index: 3000, process: 1200, reference: 2000, description: 120 },
   english: { index: 9000, process: 3500, reference: 6000, description: 300 },
 }
-const INDEX_SKILLS = ['nawaban/SKILL.md']
+const INDEX_SKILLS = ['nawaban/SKILL.md', 'orchestrator/SKILL.md']
 const PROSE_AN_AGENT_ACTS_ON_HAS_NONE_OF = [
   { what: '人名', pattern: /吴献忠|岳不同/ },
   { what: '原话', pattern: /原话|their words|owner's words/ },
