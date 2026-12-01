@@ -12,8 +12,8 @@ importers:
         specifier: 4.45.0
         version: 4.45.0(zod@4.6.7)
       '@vercel/board':
-        specifier: 0.53.0
-        version: 0.53.0(@chat-adapter/github@4.45.0(zod@4.6.7))(@vercel/connect@2.9.5)(chat@4.45.0(zod@4.6.7))
+        specifier: 0.57.0
+        version: 0.57.0(@chat-adapter/github@4.45.0(zod@4.6.7))(@vercel/connect@2.9.5)(chat@4.45.0(zod@4.6.7))
       '@vercel/connect':
         specifier: 2.9.5
         version: 2.9.5
@@ -407,16 +407,19 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@vercel/board@0.53.0':
-    resolution: {integrity: sha512-r4NXOPkvjD4jnyrL92rlmj5e08yT9w44l4qlv2qWaMlHRIAc401wE2XlHT3dvrRlTSwQfx3Um5vhGm9HWyAuUA==}
+  '@vercel/board@0.57.0':
+    resolution: {integrity: sha512-n/rnmtR7UPWw3xsuLgbrw6WYPt5vq5ZuBUOUEmpERcyRa3NKuH/e5BAf3wuvOarQfRnqq93cU4vkbDx6D4590A==}
     engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
       '@chat-adapter/github': ^4.41.1
       '@chat-adapter/linear': ^4.41.1
       '@chat-adapter/slack': ^4.41.1
+      '@vercel/blob': ^2.8.0
       '@vercel/connect': ^2.3.4
+      '@vercel/queue': '*'
       chat: ^4.41.1
+      pg: ^8.11.0
     peerDependenciesMeta:
       '@chat-adapter/github':
         optional: true
@@ -424,9 +427,15 @@ packages:
         optional: true
       '@chat-adapter/slack':
         optional: true
+      '@vercel/blob':
+        optional: true
       '@vercel/connect':
         optional: true
+      '@vercel/queue':
+        optional: true
       chat:
+        optional: true
+      pg:
         optional: true
 
   '@vercel/cli-config@0.3.1':
@@ -1399,7 +1408,7 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@vercel/board@0.53.0(@chat-adapter/github@4.45.0(zod@4.6.7))(@vercel/connect@2.9.5)(chat@4.45.0(zod@4.6.7))':
+  '@vercel/board@0.57.0(@chat-adapter/github@4.45.0(zod@4.6.7))(@vercel/connect@2.9.5)(chat@4.45.0(zod@4.6.7))':
     dependencies:
       '@vercel/oidc': 3.8.10
       jose: 6.2.18
