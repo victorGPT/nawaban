@@ -82,7 +82,7 @@ it('fits the help on one screen and lists the ten everyday verbs', EVERY_STEP_ST
   expect(lines.filter((line) => columnsCountingWideCharactersAsTwo(line) > HELP_COLUMNS_AT_MOST)).toEqual([])
   expect(verbsListedIn(out)).toEqual(TEN_VERBS)
   for (const same of [[], ['-h'], ['help']]) expect((await succeeds(...same)).out).toBe(out)
-  expect(verbsListedIn((await succeeds('help', 'more')).out)).toEqual(['retire', 'okr-stat', 'tell', 'block', 'share', 'web', 'serve', 'hook', 'backup', 'json', 'board'])
+  expect(verbsListedIn((await succeeds('help', 'more')).out)).toEqual(['retire', 'tell', 'block', 'share', 'web', 'serve', 'hook', 'backup', 'json', 'board'])
 })
 
 it("answers every verb's --help without reaching a board", EVERY_STEP_STARTS_A_NODE, async () => {
@@ -243,20 +243,28 @@ const boardIdOf = async (key: string) => (await team.tasks.list({ state: 'all', 
 const repliesOf = async (key: string) => (await team.thread(await boardIdOf(key))).replies.map((r) => r.blocks.map((b) => `${b.schema}@${b.version}`).join() || r.text)
 const ASK_CARD = ['--kr', 'O1 / KR1', '--context', '测试都过', '--option', '发｜快｜双向门', '--option', '等｜稳｜双向门', '--rec', '发']
 
-it('records each of the six kinds written as event <票> <类> [正文]', EVERY_STEP_STARTS_A_NODE, async () => {
-  await succeeds('create', 'E1', '--priority', 'P2', '--title', '六类', '--project', 'p5')
+it('records each of the five kinds written as event <票> <类> [正文]', EVERY_STEP_STARTS_A_NODE, async () => {
+  await succeeds('create', 'E1', '--priority', 'P2', '--title', '五类', '--project', 'p5')
   for (const argv of [
     ['note', '已完成：一'],
     ['decision', '决定：sqlite\n背景：用哪个库\n否决方案：pg — 太重'],
     ['link', 'pr:https://github.com/acme/web/pull/1'],
-    ['impact', '--o', '无'],
     ['ask', '发不发？', ...ASK_CARD],
     ['resolve', '发'],
   ]) {
     const r = await succeeds('event', 'E1', ...argv)
     expect(r.err, argv[0]).toBe('')
   }
-  expect(await repliesOf('E1')).toEqual(['已完成：一', 'nawaban-decision@1', 'nawaban-link@1', 'nawaban-impact@2', 'nawaban-ask@1', 'nawaban-resolve@1'])
+  expect(await repliesOf('E1')).toEqual(['已完成：一', 'nawaban-decision@1', 'nawaban-link@1', 'nawaban-ask@1', 'nawaban-resolve@1'])
+})
+
+it('takes every KR declaration written the old way and keeps none of it', EVERY_STEP_STARTS_A_NODE, async () => {
+  await succeeds('create', 'E-OLDKR', '--priority', 'P1', '--title', '不带 KR 的 P1', '--project', 'p5')
+  expect((await succeeds('claim', 'E-OLDKR', '--o', 'O', '--kr', 'K=toward', '--change', 'measure')).err).toContain('KR 影响不再登记')
+  for (const argv of [['impact', '--o', '无'], ['impact', '--o', 'O', '--kr', 'K=hold'], ['result', '--kr', 'K=96 实测']]) expect((await succeeds('event', 'E-OLDKR', ...argv)).out).toContain('KR 影响不再登记')
+  await succeeds('event', 'E-OLDKR', 'result', '跑完了')
+  expect((await succeeds('close', 'E-OLDKR', '--done', '--kr', 'K=96 实测')).out).toContain('关了 E-OLDKR')
+  expect(await repliesOf('E-OLDKR')).toEqual(['跑完了'])
 })
 
 it('reads the body from stdin on -, and after --, a body starting with - included', EVERY_STEP_STARTS_A_NODE, async () => {

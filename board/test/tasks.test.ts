@@ -52,13 +52,13 @@ const frontier = async (parent: string) =>
 const t0 = Date.now()
 const later = (ms: number) => vi.useFakeTimers({ toFake: ['Date'], now: t0 + ms })
 
-it('refuses a ticket without its tier, a P1 that names no KR and a KR on any other tier, and shows the tier it was made with', async () => {
+it('refuses a ticket without its tier, a KR on any tier but P1, and shows the tier it was made with', async () => {
   const create = (key: string, ...more: string[]) => nawabanAsTheWindowOfSession(['create', key, '--title', key, '--project', 'tier', ...more])
   expect(await create('TIER-NONE')).toMatchObject({ code: 2, err: expect.stringContaining('--priority 必填') })
   expect(await create('TIER-BAD', '--priority', 'P3')).toMatchObject({ code: 2, err: expect.stringContaining('不是 P3') })
-  expect(await create('TIER-P1', '--priority', 'P1')).toMatchObject({ code: 2, err: expect.stringContaining('P1 要写推哪条 KR') })
+  expect((await create('TIER-P1', '--priority', 'P1')).code).toBe(0)
   expect(await create('TIER-P0', '--priority', 'P0', '--kr', '某 KR')).toMatchObject({ code: 2, err: expect.stringContaining('--kr 只跟 P1 一起用') })
-  expect((await nawabanAsTheWindowOfSession(['list', '--project', 'tier'])).json.tasks).toEqual([])
+  expect((await nawabanAsTheWindowOfSession(['list', '--project', 'tier'])).json.tasks.map((t: { labels: { key: string } }) => t.labels.key)).toEqual(['TIER-P1'])
   expect((await create('TIER-OK', '--priority', 'p1', '--kr', '召回率')).code).toBe(0)
   expect((await nawabanAsTheWindowOfSession(['show', 'TIER-OK'])).json.task.labels).toMatchObject({ priority: 'P1', 'priority-kr': '召回率' })
 })

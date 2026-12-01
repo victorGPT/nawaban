@@ -4,7 +4,7 @@ import type { board, MessageView } from '@vercel/board'
 import { closeTaskOfRootHere, githubIssueOfTask, keyOf, markerOf, PUSHED_AS, repliesIn, repliesOnTheIssue } from './github-tasks.ts'
 import { githubSyncConfig, recordPush } from './github-sync-status.ts'
 import { githubAccountOf } from './github-account.ts'
-import { reposReadOnEveryUseSoEditsNeedNoRestart } from './impact.ts'
+import { reposReadOnEveryUseSoEditsNeedNoRestart } from './repos.ts'
 import { Refused } from './said.ts'
 import { requestsLetInBetweenStretches } from './turns.ts'
 
@@ -24,12 +24,12 @@ export type Poster = {
   open: (repo: string, title: string, body: string) => Promise<GithubIssue>
 }
 
-export const PUSHED_KINDS = new Set(['claim', 'release', 'note', 'decision', 'link', 'ask', 'resolve', 'impact'])
+export const PUSHED_KINDS = new Set(['claim', 'release', 'note', 'decision', 'link', 'ask', 'resolve'])
 const BOOKKEEPING_NOTE = /^\s*(?:triage:|wayfinder:|lane:|dispatch:|派给 hc |巡检：)/
 const TRIED_AT = 'github-push-tried-at'
 export const WANTED_STATE = 'github-state-wanted'
 export const PUSH_AS_KIND = 'github-push'
-const PREFIX_OF_KIND: Record<string, string> = { claim: '认领', release: '交还', note: '进展', decision: '决定', link: 'PR', ask: '待决', resolve: '已决', impact: '影响' }
+const PREFIX_OF_KIND: Record<string, string> = { claim: '认领', release: '交还', note: '进展', decision: '决定', link: 'PR', ask: '待决', resolve: '已决' }
 const DOOR_IN_WORDS: Record<string, string> = { 'one-way': '单向门', 'two-way': '双向门' }
 export const SHARE_TO = 'github-share'
 const SHARE_TRIED_AT = 'github-share-tried-at'
@@ -60,14 +60,13 @@ const BODY_OF_KIND: Record<string, (m: MessageView, d: Data) => string> = {
   ask: (_, d) =>
     [`决策事项：${d.decision}`, `关联 KR：${d.kr ?? ''}`, `背景：${d.context ?? ''}`, '备选方案：', ...d.options.map((o: Data) => `- ${o.choice}｜${o.tradeoff}｜${DOOR_IN_WORDS[o.door]}`), `建议：${d.recommendation}`].join('\n'),
   resolve: (_, d) => d.words,
-  impact: (_, d) => `O ${d.objective}${d.krs.map((k: Data) => ` · ${k.name}=${k.heading ?? k.dir}`).join('')}`,
 }
 
 function inGithubWords(m: MessageView) {
   const kind = m.labels[PUSH_AS_KIND]!
   const data = (m.blocks[0]?.data ?? {}) as Data
   const body = BODY_OF_KIND[kind]!(m, data)
-  const said = { v: 1, uid: m.id, kind, author: m.author?.handle ?? '', at: Math.floor(Date.parse(m.createdAt) / 1000), body, ...(data.kr ? { kr: data.kr } : {}), ...(data.by === 'user' ? { by: 'user' } : {}), ...(kind === 'impact' && data.change ? { change: data.change } : {}) }
+  const said = { v: 1, uid: m.id, kind, author: m.author?.handle ?? '', at: Math.floor(Date.parse(m.createdAt) / 1000), body, ...(data.kr ? { kr: data.kr } : {}), ...(data.by === 'user' ? { by: 'user' } : {}) }
   return `${PREFIX_OF_KIND[kind]}：${body}\n\n<!-- nawaban ${JSON.stringify(said).replaceAll('-', '\\u002d')} -->`
 }
 

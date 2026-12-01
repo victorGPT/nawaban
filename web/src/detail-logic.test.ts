@@ -216,12 +216,11 @@ describe('detailView facts', () => {
   })
 
   it('reads the lane, the goal it serves, and only the blockers still open', () => {
-    const impact = JSON.stringify({ objective: '决策者少被打断', krs: [{ name: '回报一行', dir: '=' }, { name: '等你准确', dir: '↑', before: '0', after: '1', basis: '预计' }] })
-    const facts = detailView(detail([ev('note', 'lane: design', at(24, 8)), ev('impact', impact, at(24, 9))], {
+    const facts = detailView(detail([ev('note', 'lane: design', at(24, 8))], {
       blocked_by: [{ id: 'A', title: 'a', status: 'done' }, { id: 'B', title: 'b', status: 'open' }],
-    }), task(), NOW).facts
-    expect(facts).toMatchObject({ lane: 'design', goal: '决策者少被打断 / 回报一行、等你准确', blockedBy: [{ id: 'B' }] })
-    expect(detailView(detail([ev('impact', JSON.stringify({ objective: '无', krs: [] }), at(24, 9))]), task(), NOW).facts.goal).toBeNull()
+    }), task({ priority_kr: '等你准确' }), NOW).facts
+    expect(facts).toMatchObject({ lane: 'design', goal: '等你准确', blockedBy: [{ id: 'B' }] })
+    expect(detailView(detail([]), task(), NOW).facts.goal).toBeNull()
   })
 
   it('marks a pull request merged once the task records it, and lists it once', () => {
@@ -235,15 +234,13 @@ describe('detailView facts', () => {
     expect(detailView(detail([]), task({ status: 'open', session: null, claimed_at: null }), NOW).facts.took).toBeNull()
   })
 
-  it('reads past what it does not recognise instead of failing: a null KR, a kind named like a built-in, the same PR number in another repository', () => {
+  it('reads past what it does not recognise instead of failing: a kind named like a built-in, the same PR number in another repository', () => {
     const view = detailView(detail([
-      ev('impact', '{"objective":"O","krs":[null,{"name":"K","dir":"="}]}', at(24, 8)),
       ev('link', '__proto__:https://example.com', at(24, 9)),
       ev('constructor', 'x', at(24, 9)),
       ev('link', 'pr:https://github.com/o/a/pull/1 merged abc', at(24, 10)),
       ev('link', 'pr:https://github.com/o/b/pull/1', at(24, 11)),
     ]), null, NOW)
-    expect(view.facts.goal).toBe('O / K')
     expect(view.timeline.total).toBe(0)
     expect(view.facts.outputs.map((o) => [o.href, o.note])).toEqual([['https://example.com', null], ['https://github.com/o/a/pull/1', '已合并'], ['https://github.com/o/b/pull/1', null]])
   })

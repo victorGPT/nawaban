@@ -2,7 +2,7 @@
 hooks="$(dirname "$0")"
 input=$(cat)
 
-names_a_task_verb_or_merge() { printf '%s' "$input" | grep -Eq 'tasks|merge'; }
+names_a_task_verb() { printf '%s' "$input" | grep -q tasks; }
 
 session_cwd() {
   cwd=$(printf '%s' "$input" | sed -n 's/.*"cwd" *: *"\([^"]*\)".*/\1/p' | head -n 1)
@@ -14,6 +14,6 @@ board_tracks_this_repository() {
   [ "${route%% *}" = board ]
 }
 
-names_a_task_verb_or_merge || exit 0
+names_a_task_verb || exit 0
 board_tracks_this_repository || exit 0
 printf '%s' "$input" | node "$hooks/../board/src/cli.ts" hook guard

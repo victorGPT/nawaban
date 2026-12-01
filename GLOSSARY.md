@@ -57,15 +57,8 @@ _Current identifiers_: `event <票> decision`
 O 下带目标值的结果读数。agent 起草，决策者点头。
 
 **OKR 进度**(OKR progress)
-`okr` 量每条 KR 的现值对目标：达标、未达标、过期、未测。O 收工后用 `okr --accept` 验收。
+`okr` 量每条 KR 的现值对目标：达标、未达标、人数不够、过期、未测，和一周前比。
 _Current identifiers_: `okr`, `json okr`, `docs/agents/okr.toml`
-
-**KR 影响声明**(KR impact declaration)
-第一条 PR 前登记要动的 O 和每条 KR 的方向（toward、away、hold）。关成完成时补后值（实测或预计）。纯基础设施写 O 为「无」。
-_Current identifiers_: `claim --o --kr`, `event <票> impact`, `close --done --kr`
-
-**硬停**(Hard stop)
-O 连续两轮 KR 没动，或满 5 轮没收工。`okr` 随后退出 3，直到 `okr --resume <O>`。
 
 ## 数据
 

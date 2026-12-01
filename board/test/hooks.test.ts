@@ -298,13 +298,13 @@ it('gives the orchestrator what the web page wrote in full once per session, the
   expect(await prompt(S2)).toBe('')
 })
 
-it('holds a close or a merge in a board repository until the ticket declares its impact', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+it('holds an agent closing a task with the board CLI, and lets a merge run with no KR declared', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
   const call = (command: string) => ({ cwd: repo, tool_input: { command } })
   const boardClose = await hook('pre-tool.sh', call('vb tasks complete 5'))
   expect([boardClose.code, boardClose.err]).toEqual([2, expect.stringContaining('nawaban close')])
   expect(boardClose.err).not.toContain('改用')
-  const tabReachingHookJsonAsBackslashTStillAMerge = await hook('pre-tool.sh', call('gh pr\tmerge 7'))
-  expect([tabReachingHookJsonAsBackslashTStillAMerge.code, tabReachingHookJsonAsBackslashTStillAMerge.err]).toEqual([2, expect.stringContaining('核不了 KR 影响声明')])
+  const merge = await hook('pre-tool.sh', call('scripts/merge.sh 7'))
+  expect([merge.code, merge.err]).toEqual([0, ''])
 })
 
 it('keeps a worker running while its terminal holds a claimed task, and lets it go once released or when the board is down', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {

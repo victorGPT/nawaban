@@ -9,7 +9,7 @@ import { block, board, type MessageView } from '@vercel/board'
 import { checkValue } from '@vercel/board/schemas'
 import { accountElseNull, FENCED_OR_COMMENTED_EXAMPLE_UNCLOSED_RUNS_TO_THE_END } from './github-account.ts'
 import { githubIssueOfTask } from './github-tasks.ts'
-import { projectOfThisRepository, reposReadOnEveryUseSoEditsNeedNoRestart } from './impact.ts'
+import { projectOfThisRepository, reposReadOnEveryUseSoEditsNeedNoRestart } from './repos.ts'
 import { SCHEMAS } from './schemas.ts'
 import { boardDirAsConfiguredWhenAsked } from './server.ts'
 import { byTier } from './priority.ts'
@@ -597,12 +597,11 @@ async function pickupBrief(task: MessageView, worktree: string): Promise<string>
   const { replies } = await board().thread(task.id)
   const brief = replies.map((r) => r.text).findLast((t) => t.startsWith(BRIEF_NOTE))?.slice(BRIEF_NOTE.length) ?? NEXT_BRIEF
   const accept = lastDispatchOf(replies)?.accept ?? NEXT_ACCEPT
-  const declareFirst = `这张已替你认领，但认领时没登记 KR 影响：先跑 nawaban event ${ref} impact --o "<O 名>" --kr "<KR>=toward|away|hold"（纯基础设施写 --o 无），不然 merge 会拦`
   const root = await mainCheckoutRealPathOf(worktree)
   const others = root ? (await workersTouching(root, filesNamedIn(root, `${await bodyOf(task, root).catch(() => '')}\n${brief}`))).filter((o) => o.t.address !== process.env.HC_TERMINAL_ID) : []
   await stdoutOrNullOnFailure('git', ['-C', worktree, 'fetch', '-q', 'origin', 'main'])
   const ownScript = await ownMergeScriptOf(worktree).catch(() => null)
-  return briefReportingTo({ ref, issue: issueOf(task) }, brief, accept, reusedWorktreeLine({ path: worktree, branch: `wt/${ref.toLowerCase()}` }, mergeLineOf(ref, ownScript)), ownScript, [declareFirst], checksOf(replies), await peersLines(task.channel, others))
+  return briefReportingTo({ ref, issue: issueOf(task) }, brief, accept, reusedWorktreeLine({ path: worktree, branch: `wt/${ref.toLowerCase()}` }, mergeLineOf(ref, ownScript)), ownScript, [], checksOf(replies), await peersLines(task.channel, others))
 }
 
 export async function claimReady(project: string | undefined): Promise<Said> {

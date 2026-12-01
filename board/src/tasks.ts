@@ -5,7 +5,7 @@ import { userInfo } from 'node:os'
 import { block as blockOf, board, type MessageView } from '@vercel/board'
 import { createApp } from '@vercel/board/cli'
 import { answer, upstreamAnswer, orRefusal, Refused, type Said } from './said.ts'
-import { projectOfThisRepository, RESULT_FORMAT, undeclared } from './impact.ts'
+import { projectOfThisRepository } from './repos.ts'
 import { boardDirAsConfiguredWhenAsked } from './server.ts'
 import { UNMEASURED } from './schemas.ts'
 import { isTier, TIER_MEANING, tierOf, tiersRaisedToWhatTheyBlock, VISIBLE_BUG, type Tier } from './priority.ts'
@@ -117,7 +117,6 @@ const create: Verb = async (argv) => {
   }
   const priority = values.priority?.toUpperCase()
   if (!isTier(priority)) throw new Refused(`--priority 必填，写 P0、P1 或 P2${values.priority ? `，不是 ${values.priority}` : ''}`, 2, TIER_MEANING)
-  if (priority === 'P1' && !values.kr?.trim()) throw new Refused('P1 要写推哪条 KR：--kr "<KR 名>"', 2, `线上可见的小 bug 写 --kr "${VISIBLE_BUG}"`)
   if (priority !== 'P1' && values.kr !== undefined) throw new Refused(`--kr 只跟 P1 一起用，${priority} 不写 KR`, 2, TIER_MEANING)
   const item = values.inbox === undefined ? null : await openInboxItem(personOwningEveryTaskTheirProfilesMade(), values.inbox)
   if (item && (await all({ state: 'all', label: { key: keyAsPostIdSoCreatingAgainAnswersTheSameTask } })).length) {
@@ -219,8 +218,6 @@ export async function labelTerminalThePanelReadsWhileClaimed(taskId: string) {
   await personOwningEveryTaskTheirProfilesMade().label(taskId, t ? { set: { terminal: t } } : { unset: ['terminal'] })
 }
 
-export const whyNotCloseable = (taskId: string) => undeclared(personOwningEveryTaskTheirProfilesMade(), taskId, boardDirAsConfiguredWhenAsked())
-
 export async function forgetTheClaimOf(taskId: string) {
   await personOwningEveryTaskTheirProfilesMade().label(taskId, { unset: ['terminal', ...LIVE_LABELS] })
 }
@@ -269,26 +266,9 @@ const claim: Verb = async (argv) => {
   return { done: `认领 ${key(task)}${until ? `，租约到 ${clock(until)}` : ''}`, json: { task: claimed } }
 }
 
-const KR_RESULT = new RegExp(`^(.+)=(?:(-?\\d+(?:\\.\\d+)?%?)\\s+(实测|预计)|(${UNMEASURED}))\\s*$`)
-
-export function resultsOf(specs: string[]) {
-  const krs = specs.map((spec) => {
-    const [, name, after, basis, unmeasured] = KR_RESULT.exec(spec) ?? []
-    if (!name) throw new Refused(`--kr 写成 ${RESULT_FORMAT}：${spec}`, 2)
-    return unmeasured ? { name: name.trim(), basis: unmeasured } : { name: name.trim(), after: after!, basis: basis! }
-  })
-  return blockOf('nawaban-impact-result@2', { krs })
-}
-
-async function refuseUndeclaredBeforeClaimingSoNothingIsLeftBehind(team: ReturnType<typeof personOwningEveryTaskTheirProfilesMade>, task: MessageView, results: string | null): Promise<Said> {
+async function completeAsItsHolder(team: ReturnType<typeof personOwningEveryTaskTheirProfilesMade>, task: MessageView): Promise<Said> {
   const as = profile()
   const held = refuseHeldByAnother(task, as, '等持票的 worker 自己关，或等它的租约过期')
-  if (results) await team.reply(task.id, results)
-  const why = await whyNotCloseable(task.id)
-  if (why) {
-    const [headline, ...next] = why.split('\n')
-    throw new Refused(headline!, 1, next.join('\n').trim() || undefined)
-  }
   if (!held) await claimUpstream(task, as)
   const { task: completed } = (await upstreamAnswer(['tasks', 'complete', task.id, '--as', as])) as { task: MessageView }
   await forgetTheClaimOf(task.id)
@@ -328,6 +308,9 @@ async function reopenOnGithub(team: ReturnType<typeof personOwningEveryTaskTheir
   return { done: `记下：联网时在 GitHub 上重开 ${key(task)}，轮询拉回来后开一张新票接过票号`, json: { reopen: task.id } }
 }
 
+export const NOTHING_REGISTERED = 'KR 影响不再登记'
+export const sayNothingIsRegistered = () => process.stderr.write(`（${NOTHING_REGISTERED}，--o、--kr、--change 没记）\n`)
+
 const close: Verb = async (argv) => {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -337,11 +320,11 @@ const close: Verb = async (argv) => {
   const [ref] = positionals
   const ways = [values.done, values.cancelled, values.reopen].filter(Boolean).length
   if (!ref || positionals.length !== 1 || ways !== 1) throw new Refused('用法：nawaban close <票> (--done | --cancelled | --reopen)', 2)
-  if (values.kr && !values.done) throw new Refused('--kr 报结果，只跟 --done 一起用', 2)
+  if (values.kr) sayNothingIsRegistered()
   const task = await resolve(ref)
   const team = personOwningEveryTaskTheirProfilesMade()
   if (values.reopen) return reopenOnGithub(team, task)
-  if (values.done) return refuseUndeclaredBeforeClaimingSoNothingIsLeftBehind(team, task, values.kr ? resultsOf(values.kr) : null)
+  if (values.done) return completeAsItsHolder(team, task)
   return cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(team, task)
 }
 

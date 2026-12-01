@@ -687,7 +687,7 @@ it('claims the ticket given with --to with claim --ready, never one in the pool,
   expect(r.code).toBe(0)
   expect(r.stdout).toMatch(/^✓ 领到 C-POOL\s+claimed\s+C-POOL/)
   expect(r.stdout).toContain(`接着用 ${repo}，先 git fetch origin main && git switch -c wt/c-pool origin/main`)
-  expect(r.stdout).toContain('先跑 nawaban event C-POOL impact')
+  expect(r.stdout).not.toContain('KR 影响')
   expect(r.stdout).toContain('nawaban merge <PR 号>')
   expect(r.stdout).not.toContain('cli.ts')
   expect(await holderOf(id)).toMatch(/\+cc-bbbb2222$/)
@@ -716,7 +716,7 @@ it('prints the claimed ticket and its brief as one object for claim --ready --js
   const r = await claimReadyIn(repo, ['--project', 'claim-json', '--json'])
   expect([r.code, r.stderr]).toEqual([0, ''])
   const { task, brief } = JSON.parse(r.stdout)
-  expect([task.labels.key, brief]).toEqual(['C-JSON', expect.stringContaining('先跑 nawaban event C-JSON impact')])
+  expect([task.labels.key, brief]).toEqual(['C-JSON', expect.stringContaining('nawaban merge <PR 号>')])
 })
 
 it('takes the project of this checkout from repos.json when claim --ready names none', async () => {
@@ -871,47 +871,6 @@ it('reads a check that sets -e as failing, never reaching the merge', async () =
   expect(r.gh).not.toMatch(/^pr merge/m)
   expect(await stateOf(id)).toBe('failed')
   expect((await lastNote(id)).split('\n')).not.toContain('PASS')
-})
-
-it('refuses before the merge a ticket whose registered KRs have no result, naming them, and merges and closes it with merge --kr', async () => {
-  const okrRepo = join(tmp, 'okr-repo-nochk')
-  await mkdir(join(okrRepo, 'docs/agents'), { recursive: true })
-  await writeFile(join(okrRepo, 'docs/agents/okr.toml'), '[[objective]]\nname = "O"\n[[objective.kr]]\nname = "K"\ntarget = ">= 95"\nmeasure = "cat k.txt"\n')
-  const reposFile = join(tmp, 'board', 'repos.json')
-  const repos = existsSync(reposFile) ? JSON.parse(await readFile(reposFile, 'utf8')) : {}
-  await writeFile(reposFile, JSON.stringify({ ...repos, 'm-krfirst': okrRepo }))
-  const { id, worktree } = await workerOnItsOwnTicket('M-KRFIRST', 't7k')
-  await exec('node', [CLI, 'event', 'M-KRFIRST', 'impact', '--o', 'O', '--kr', 'K=toward'], { cwd: worktree, env: { ...process.env, BOARD_URL: url, BOARD_TOKEN: SECRET, XDG_CONFIG_HOME: tmp, NAWABAN_BOARD_DIR: join(tmp, 'board'), CLAUDE_CODE_SESSION_ID: 'aaaa1111-0000' } })
-  const unreported = await mergeAsTheWorker('M-KRFIRST', 't7k', worktree)
-  expect(unreported.code).toBe(1)
-  expect(unreported.stderr).toContain('没补结果(K)')
-  expect(unreported.stderr).toContain('nawaban merge 5 --kr "K=<后值> 实测|预计"')
-  expect(unreported.gh).not.toMatch(/^pr merge/m)
-  expect(await stateOf(id)).toBe('claimed')
-  const reported = await mergeAsTheWorker('M-KRFIRST', 't7k', worktree, {}, ['--kr', 'K=96 实测'])
-  expect([reported.code, reported.stderr]).toEqual([0, ''])
-  expect(reported.gh).toMatch(/^pr merge 5/m)
-  expect(await stateOf(id)).toBe('completed')
-})
-
-it('refuses to let the checks close a ticket whose registered KRs have no result, and takes them on merge --kr', async () => {
-  const okrRepo = join(tmp, 'okr-repo')
-  await mkdir(join(okrRepo, 'docs/agents'), { recursive: true })
-  await writeFile(join(okrRepo, 'docs/agents/okr.toml'), '[[objective]]\nname = "O"\n[[objective.kr]]\nname = "K"\ntarget = ">= 95"\nmeasure = "cat k.txt"\n')
-  const reposFile = join(tmp, 'board', 'repos.json')
-  const repos = existsSync(reposFile) ? JSON.parse(await readFile(reposFile, 'utf8')) : {}
-  await writeFile(reposFile, JSON.stringify({ ...repos, 'm-chkkr': okrRepo }))
-  const { id, worktree } = await workerWithChecksOnItsHead('M-CHKKR', 't7g', ['true'])
-  await exec('node', [CLI, 'event', 'M-CHKKR', 'impact', '--o', 'O', '--kr', 'K=toward'], { cwd: worktree, env: { ...process.env, BOARD_URL: url, BOARD_TOKEN: SECRET, XDG_CONFIG_HOME: tmp, NAWABAN_BOARD_DIR: join(tmp, 'board'), CLAUDE_CODE_SESSION_ID: 'aaaa1111-0000' } })
-  const unreported = await mergeAsTheWorker('M-CHKKR', 't7g', worktree)
-  expect(unreported.code).toBe(1)
-  expect(unreported.stderr).toContain('没补结果(K)')
-  expect(unreported.stderr).toContain('nawaban merge 5 --kr')
-  expect(unreported.gh).not.toMatch(/^pr merge/m)
-  expect(await stateOf(id)).toBe('claimed')
-  const reported = await mergeAsTheWorker('M-CHKKR', 't7g', worktree, {}, ['--kr', 'K=96 实测'])
-  expect([reported.code, reported.stderr]).toEqual([0, ''])
-  expect(await stateOf(id)).toBe('completed')
 })
 
 const OPENED_AFTER_THE_GATE = '2027-01-01T00:00:00Z'

@@ -439,7 +439,6 @@ export const keyCommand = (e) => KEYS[e.keystroke] ?? null;
 
 const OKR_STATES = ["met", "missed", "unmeasurable", "undecided", "stale", "untested"];
 const KR_STATUS_WORST_FIRST = ["missed", "unmeasurable", "undecided", "stale", "untested", "met"];
-const isInterval = (x) => Array.isArray(x) && x.length === 2 && x.every(Number.isFinite);
 const NO_CURRENT_VALUE = new Set(["untested", "unmeasurable"]);
 const OPS = { ">=": "≥", "<=": "≤", ">": ">", "<": "<", "==": "=" };
 const LOWER_IS_BETTER = new Set(["<=", "<"]);
@@ -459,20 +458,17 @@ const targetText = (k, unit) => (hasStructuredTarget(k) ? OPS[k.target_op] + " "
 
 const isMeasured = (k) => k.value != null && !NO_CURRENT_VALUE.has(k.status);
 const isLaterSeries = (k) => Number.isFinite(k.series?.version) && k.series.version > 1 && typeof k.series.since === "string";
-const hasMismatch = (k) => Array.isArray(k.mismatch) && k.mismatch.length > 0;
 
 const krRow = (k, w) => {
   const unit = k.unit ?? "", measured = isMeasured(k);
   const status = OKR_STATES.includes(k.status) ? k.status : "untested";
   return { name: k.name, status,
     value: measured ? oneDecimal(k.value) + unit : w.status[status], target: targetText(k, unit), measured,
+    sample: status === "undecided" && Number.isFinite(k.min_n) ? w.sample(k.n, k.min_n) : null,
     series: isLaterSeries(k) ? w.series(k.series.version, isoMonthDay(k.series.since)) : null, failure: k.failure ?? null,
-    interval: isInterval(k.interval) ? w.interval(k.interval) : null,
-    kind: w.kinds[k.kind] ?? null, score: Number.isFinite(k.score) ? w.score(k.score) : null,
     gap: measured && hasStructuredTarget(k) ? varianceText(gapOf(k.target_op, k.target_value, k.value), unit, w) : null,
     as_of: k.as_of ?? null, day: measured && k.as_of ? isoMonthDay(k.as_of) : null, source: k.source ?? null,
-    trend: w.trend[k.trend] ?? w.trend.null, missed_rounds: k.missed_rounds ?? 0, wait: k.wait ?? null,
-    mismatch: hasMismatch(k) ? w.mismatch(k.mismatch.map((m) => m.ticket)) : null };
+    trend: w.trend[k.trend] ?? w.trend.null, wait: k.wait ?? null };
 };
 
 const worstFirst = (x, y) => KR_STATUS_WORST_FIRST.indexOf(x.status) - KR_STATUS_WORST_FIRST.indexOf(y.status);
@@ -486,17 +482,10 @@ const neediestObjectiveFirst = (x, y) => OBJECTIVE_STANDING.indexOf(x.standing) 
 export const OBJECTIVE_FOLD_PREFIX = "okr:";
 const UNTESTED_FOLD_PREFIX = "okr-untested:";
 
-const isTally = (x) => Number.isInteger(x?.met) && Number.isInteger(x?.total);
-const scoringText = (o, w) => {
-  const parts = [...(isTally(o.committed) && o.committed.total > 0 ? [w.committed(o.committed.met, o.committed.total)] : []),
-    ...(Number.isFinite(o.aspirational_score) ? [w.aspirational(o.aspirational_score)] : [])];
-  return parts.length ? parts.join(" · ") : null;
-};
-
 function objectiveView(o, w) {
   const krs = (o.krs ?? []).map((k) => krRow(k, w)).sort(worstFirst);
   return { name: o.name, met: o.met ?? krs.filter(isMet).length, total: o.total ?? krs.length,
-    standing: standingOf(krs), scoring: scoringText(o, w), rulers: Number.isInteger(o.rulers) && o.rulers > 0 ? w.rulers(o.rulers) : null, fold: OBJECTIVE_FOLD_PREFIX + o.name, untestedFold: UNTESTED_FOLD_PREFIX + o.name,
+    standing: standingOf(krs), fold: OBJECTIVE_FOLD_PREFIX + o.name, untestedFold: UNTESTED_FOLD_PREFIX + o.name,
     krs: krs.filter(isListed), untestedKrs: krs.filter(isUntested), metKrs: krs.filter(isMet) };
 }
 
@@ -514,24 +503,20 @@ export function okrView(okr, lang) {
 
 export const OKR_WORDS = {
   zh: { tally: (met, total, at) => `${met}/${total} 达标${at ? ` · ${at} 量` : ""}`,
-    status: { met: "绿", missed: "红", unmeasurable: "量不了", undecided: "未定", stale: "黄", untested: "未测" },
-    interval: ([a, b]) => `区间 [${a}, ${b}]`, rulers: (n) => `改尺子 ${n} 张`,
-    kinds: { committed: "承诺", aspirational: "进取" }, score: (s) => `分 ${s.toFixed(2)}`,
-    committed: (met, total) => `承诺 ${met}/${total}`, aspirational: (s) => `进取均分 ${s.toFixed(2)}`,
+    status: { met: "绿", missed: "红", unmeasurable: "量不了", undecided: "人数不够", stale: "黄", untested: "未测" },
+    sample: (n, min) => `${n ?? "没报"} 人，要 ${min}`,
     series: (n, day) => `口径 v${n} 起 ${day}`, failure: "测量失败",
-    trend: { closer: "在变好", away: "在变差", flat: "没动", null: "首次读数" },
-    target: "目标", value: "现值", asOf: "截至", source: "来源", trendLabel: "走向", rounds: (n) => `连续 ${n} 轮未达标`, wait: "要你做",
-    mismatch: (ts) => `预期不符 ${ts.join(" ")}`, noObjective: "这个项目还没有 O",
+    trend: { closer: "在变好", away: "在变差", flat: "没动", null: "还没满一周" },
+    target: "目标", value: "现值", asOf: "截至", source: "来源", trendLabel: "比一周前", wait: "要你做",
+    noObjective: "这个项目还没有 O",
     variance: "偏差", asOfShort: "截至", point: "点", metFolded: (n) => `${n} 条已达标`, untestedFolded: (n) => `${n} 条未测`, allMet: "全部达标" },
   en: { tally: (met, total, at) => `Green ${met}/${total}${at ? ` · measured ${at}` : ""}`,
-    status: { met: "Green", missed: "Red", unmeasurable: "Unmeasurable", undecided: "Undecided", stale: "Amber", untested: "Untested" },
-    interval: ([a, b]) => `interval [${a}, ${b}]`, rulers: (n) => `${n} changing the ruler`,
-    kinds: { committed: "Committed", aspirational: "Aspirational" }, score: (s) => `score ${s.toFixed(2)}`,
-    committed: (met, total) => `committed ${met}/${total}`, aspirational: (s) => `aspirational avg ${s.toFixed(2)}`,
+    status: { met: "Green", missed: "Red", unmeasurable: "Unmeasurable", undecided: "Too few", stale: "Amber", untested: "Untested" },
+    sample: (n, min) => `n ${n ?? "not reported"}, needs ${min}`,
     series: (n, day) => `measure v${n} since ${day}`, failure: "Measure failed",
-    trend: { closer: "Getting closer", away: "Moving away", flat: "Flat", null: "First reading" },
-    target: "Target", value: "Value", asOf: "As of", source: "Source", trendLabel: "Trend", rounds: (n) => `Red ${n} rounds in a row`, wait: "Needs you to",
-    mismatch: (ts) => `Not as declared ${ts.join(" ")}`, noObjective: "No Objective for this project yet",
+    trend: { closer: "Getting closer", away: "Moving away", flat: "Flat", null: "Under a week of readings" },
+    target: "Target", value: "Value", asOf: "As of", source: "Source", trendLabel: "Against a week ago", wait: "Needs you to",
+    noObjective: "No Objective for this project yet",
     variance: "variance", asOfShort: "as of", point: "pt", metFolded: (n) => `${n} Green`, untestedFolded: (n) => `${n} untested`, allMet: "all Green" },
 };
 
