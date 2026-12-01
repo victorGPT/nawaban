@@ -7,18 +7,17 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { block, board, type MessageView } from '@vercel/board'
-import { checksOf, envReachingThisBoardWithoutToken, finishAfterOwnScript, NEXT_ACCEPT, ownMergeScriptOf, ticketOfTheWorktreeNamed } from './dispatch.ts'
-import { everyTerminalDispatchedOn, lastDispatchOf, orchestratorToReportTo, terminalOf, workerProfileOf } from './terminals.ts'
+import { checksOf, finishAfterOwnScript, ownMergeScriptOf, ticketOfTheWorktreeNamed } from './dispatch.ts'
+import { everyTerminalDispatchedOn, orchestratorToReportTo, terminalOf, workerProfileOf } from './terminals.ts'
 import { githubTokenOf } from './github-account.ts'
 import { projectOf, repositoryOfProject, tasksThePullRequestNames } from './repos.ts'
 import { checkName, checkPassed, checkPending, checkSucceeded, type Check } from './pulls.ts'
 import { copyOfTheBoardIn } from './backup.ts'
-import { all, closeDone, everyActorWhoClaimed, everyReplyOf, forgetTheClaimOf, live, profile, reclaimedIfItLapsedInMyHands, resolve, runVerdictOf } from './tasks.ts'
+import { all, closeDone, everyActorWhoClaimed, everyReplyOf, forgetTheClaimOf, profile, reclaimedIfItLapsedInMyHands, resolve, runVerdictOf } from './tasks.ts'
 import { answer, EXIT, Refused, upstreamAnswer, type Said } from './said.ts'
 import { DIR, mainCheckoutRealPathOf, stdoutOrNullOnFailure } from './host.ts'
 
 const exec = promisify(execFile)
-const RETIRE_RETRIES_WHILE_THE_WORKER_OR_THE_MACHINE_IS_BUSY_FOR = '30m'
 const USAGE = '用法：nawaban merge <PR 号>'
 const PR_FIELDS = 'number,state,url,title,body,createdAt,headRefName,headRefOid,files,statusCheckRollup,comments,mergeCommit'
 const NO_BLOCKER_REVIEW_LINE = /(?:review|评审结论)[:：]\s*无挡/i
@@ -60,23 +59,13 @@ type Outcome =
   | { kind: 'waiting'; on: string }
   | { kind: 'refused'; why: string; next?: string }
   | { kind: 'mergedButUnfinished'; left: string }
-  | { kind: 'done'; did: string[]; thenRetire: string | null }
+  | { kind: 'done'; did: string[] }
 type Run = { n: string; task: MessageView | null; root: string | null }
-type Seen = { task: MessageView; terminal: string | null }
 
 const failureOf = (error: unknown) => String((error as { stderr?: string }).stderr || (error as Error).message).trim()
 
 async function viewOf(n: string): Promise<PullRequest> {
   return JSON.parse((await exec('gh', ['pr', 'view', n, '--json', PR_FIELDS])).stdout)
-}
-
-const lastDispatchedTerminal = (replies: MessageView[]) => lastDispatchOf(replies)?.terminal
-const claimLive = (task: MessageView) => !!task.task?.claim && Date.parse(task.task.claim.until) > Date.now()
-const terminalWhileClaimed = (task: MessageView) => (claimLive(task) ? task.labels.terminal : undefined)
-
-export async function seenOf(task: MessageView): Promise<Seen> {
-  const { replies } = await board().thread(task.id)
-  return { task, terminal: terminalWhileClaimed(task) ?? lastDispatchedTerminal(replies) ?? null }
 }
 
 function ciVerdict(checks: Check[]): Outcome | null {
@@ -337,21 +326,7 @@ async function pluginHoldElsePull(did: string[]): Promise<Outcome | null> {
   return null
 }
 
-async function recordTheWorkerBeforeCloseUnsetsItsLabel(task: MessageView): Promise<Outcome | null> {
-  const holder = terminalWhileClaimed(task)
-  if (!holder) return null
-  if (lastDispatchedTerminal((await board().thread(task.id)).replies) === holder) return null
-  try {
-    await board().as(profile()).reply(task.id, block('nawaban-dispatch@2', { worker: (await terminalOf(holder))?.name ?? holder, terminal: holder, accept: NEXT_ACCEPT }))
-    return null
-  } catch (error) {
-    return { kind: 'mergedButUnfinished', left: `记 worker ${holder} 失败：${failureOf(error)}` }
-  }
-}
-
 async function linkThenClose(task: MessageView, pr: PullRequest, did: string[]): Promise<Outcome | null> {
-  const unrecorded = await recordTheWorkerBeforeCloseUnsetsItsLabel(task)
-  if (unrecorded) return unrecorded
   const { replies } = await board().thread(task.id)
   const linked = replies.some((r) => r.blocks.some((b) => b.schema === 'nawaban-link' && (b.data as { kind: string; ref: string }).kind === 'pr' && (b.data as { ref: string }).ref === pr.url))
   try {
@@ -366,46 +341,6 @@ async function linkThenClose(task: MessageView, pr: PullRequest, did: string[]):
   if (unclosed) return { kind: 'mergedButUnfinished', left: `close ${key} --done 失败：${unclosed}` }
   did.push(`${key} 已关`)
   return null
-}
-
-async function whyNotRetirable(terminal: string, root: string): Promise<string | null> {
-  const t = await terminalOf(terminal)
-  if (t?.state !== 'live' || !t.cwd) return `worker ${terminal} 不是在跑的终端`
-  if (t.labels?.role === 'orchestrator') return `${terminal} 是编排者，不收`
-  if (!existsSync(t.cwd)) return null
-  if ((await mainCheckoutRealPathOf(t.cwd)) !== root) return `worker ${terminal} 不在本仓库`
-  if ((await realpath(t.cwd)) === root) return `${terminal} 的 cwd 是主检出，不删`
-  const status = await stdoutOrNullOnFailure('git', ['-C', t.cwd, 'status', '--porcelain'])
-  return status === null || status.trim() ? `${t.cwd} 有没提交的改动，worktree 留着` : null
-}
-
-async function terminalStartedInThisWorktree(root: string): Promise<string | null> {
-  const me = process.env.HC_TERMINAL_ID
-  const cwd = me ? (await terminalOf(me))?.cwd : null
-  const here = (await stdoutOrNullOnFailure('git', ['rev-parse', '--show-toplevel']))?.trim()
-  const samePlace = !!cwd && !!here && existsSync(cwd) && (await realpath(cwd)) === (await realpath(here))
-  return samePlace && (await realpath(here)) !== root ? me! : null
-}
-
-async function keepTheWorkerElseRetire(closed: MessageView, root: string, did: string[]): Promise<Outcome> {
-  const terminal = (await seenOf(closed)).terminal ?? (await terminalStartedInThisWorktree(root))
-  if (!terminal) return { kind: 'done', did, thenRetire: null }
-  const kept = (why: string): Outcome => ({ kind: 'done', did: [...did, why], thenRetire: null })
-  const worker = await terminalOf(terminal)
-  const theWorkerItselfMerges = process.env.HC_TERMINAL_ID === terminal
-  const as = theWorkerItselfMerges ? profile() : worker ? workerProfileOf(worker) : null
-  const ofTheWorker = (actor: string | null | undefined) => !!as && !!actor?.endsWith(`+${as}`)
-  const others = (await all({ channel: closed.channel, state: 'open' })).filter((t) => t.id !== closed.id)
-  const held = others.find((t) => terminalWhileClaimed(t) === terminal || ofTheWorker(live(t)?.actor))
-  if (held) return kept(`${terminal} 还有 ${held.labels.key ?? held.id}，留着`)
-  if (worker?.state !== 'live') return kept(`worker ${terminal} 已不在`)
-  const inItsWorktree = !!worker.cwd && existsSync(worker.cwd)
-  if (inItsWorktree && !theWorkerItselfMerges) return kept(`worker ${terminal} 留着：merge 不在它的终端里跑，由编排者收`)
-  const given = inItsWorktree ? others.find((t) => ofTheWorker(t.task?.for)) : undefined
-  if (given) return kept(`${given.labels.key ?? given.id} 指派给它，留着：跑 nawaban claim --ready 领`)
-  const whyNot = await whyNotRetirable(terminal, root)
-  if (whyNot) return { kind: 'mergedButUnfinished', left: whyNot }
-  return { kind: 'done', did: [...did, `叫外面的 retire 收 worker ${terminal}`], thenRetire: terminal }
 }
 
 async function theOneTicketOfThisProjectThePullRequestNames(pr: PullRequest, root: string): Promise<MessageView | null> {
@@ -449,7 +384,9 @@ async function outcomeOf(r: Run): Promise<Outcome> {
     did.push('主检出已 pull')
   }
   const unclosed = await linkThenClose(r.task, pr, did)
-  return pluginHold ?? unclosed ?? keepTheWorkerElseRetire(r.task, r.root, did)
+  if (pluginHold ?? unclosed) return (pluginHold ?? unclosed)!
+  const given = (await all({ channel: r.task.channel, state: 'open' })).find((t) => t.task?.for?.endsWith(`+${profile()}`))
+  return { kind: 'done', did: given ? [...did, `${given.labels.key ?? given.id} 指派给你：跑 nawaban claim --ready 领`] : did }
 }
 
 const noteOf = (o: Exclude<Outcome, { kind: 'waiting' }>, n: string) =>
@@ -485,11 +422,8 @@ async function report(o: Outcome, r: Run): Promise<Said> {
   if (o.kind === 'waiting') throw new Refused(`PR #${r.n} 还在等：${o.on}`, EXIT_CODE.waiting, `过一会儿再跑 nawaban merge ${r.n}`)
   if (o.kind !== 'done') return unfinished(r, o)
   const unrecorded = await noteElseWhyNot(r, noteOf(o, r.n))
-  if (unrecorded) return unfinished(r, { kind: 'mergedButUnfinished', left: `${unrecorded}，worker 没收` })
-  const said = { done: lineOf(o, r.n), json: { pr: Number(r.n), ticket: r.task?.labels.key ?? null, did: o.did, retired: o.thenRetire } }
-  if (!o.thenRetire) return said
-  const notStarted = await failureElseNull('hc', ['run', '--bg', '--rm', '--no-notify', '--no-parent', '--cwd', r.root!, 'env', ...envReachingThisBoardWithoutToken(), 'node', CLI, 'retire', o.thenRetire, '--yes', '--wait', RETIRE_RETRIES_WHILE_THE_WORKER_OR_THE_MACHINE_IS_BUSY_FOR])
-  return notStarted ? unfinished(r, { kind: 'mergedButUnfinished', left: `起不来收 worker 的 retire：${notStarted}，重跑 merge 会再收` }) : said
+  if (unrecorded) return unfinished(r, { kind: 'mergedButUnfinished', left: unrecorded })
+  return { done: lineOf(o, r.n), json: { pr: Number(r.n), ticket: r.task?.labels.key ?? null, did: o.did } }
 }
 
 export function merge(argv: string[]): Promise<number> {

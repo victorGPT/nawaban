@@ -28,7 +28,6 @@ printf '%s\\n' "$*" >> "$HC_LOG"
 case "$1" in
   get) if [ "$2" = "$HC_ORCH" ]; then echo '{"labels":{"role":"orchestrator"}}'; elif [ -f "$HC_WORKERS/$2.json" ]; then cat "$HC_WORKERS/$2.json"; else echo '{"labels":{}}'; fi ;;
   ls) echo "{\\"terminals\\":[{\\"address\\":\\"$HC_ORCH\\",\\"state\\":\\"live\\",\\"cwd\\":\\"$HC_ORCH_CWD\\"}]}" ;;
-  run) if [ -n "$HC_RUN_FAIL" ]; then echo 'no core' >&2; exit 1; fi; echo '{"address":"t99"}' ;;
 esac
 `
 
@@ -105,19 +104,16 @@ const replies = async (id: string) => (await team.thread(id)).replies
 const newTask = async (key: string, channel = 'nawaban') => (await team.as(null).tasks.create(channel, { id: key, text: key, labels: { key } })).task.id
 const dispatchedTo = (id: string, terminal: string) => note(id, block('nawaban-dispatch@1', { worker: 'w', terminal, accept: 'a' }))
 
-const boardCliAsSession = (session: string, cwd: string, ...argv: string[]) => boardCliAsSessionIn('', session, cwd, ...argv)
-const boardCliAsSessionIn = (terminal: string, session: string, cwd: string, ...argv: string[]) =>
-  exec('node', [CLI, ...argv], { cwd, env: { ...process.env, BOARD_URL: url, BOARD_TOKEN: SECRET, XDG_CONFIG_HOME: tmp, CLAUDE_CODE_SESSION_ID: session, HC_TERMINAL_ID: terminal } })
+const boardCliAsSession = (session: string, cwd: string, ...argv: string[]) =>
+  exec('node', [CLI, ...argv], { cwd, env: { ...process.env, BOARD_URL: url, BOARD_TOKEN: SECRET, XDG_CONFIG_HOME: tmp, CLAUDE_CODE_SESSION_ID: session, HC_TERMINAL_ID: '' } })
 
-async function workerOnItsOwnTicket(key: string, terminal: string, pr: Pr = greenCodePr(key), how: 'dispatched' | 'claimedInItsTerminal' = 'dispatched', channel = key.toLowerCase()) {
+async function workerOnItsOwnTicket(key: string, terminal: string, pr: Pr = greenCodePr(key), channel = key.toLowerCase()) {
   const id = await newTask(key, channel)
   const worktree = join(tmp, `repo-${key.toLowerCase()}`)
   await git(repo, 'worktree', 'add', '-q', '-b', `wt/${key.toLowerCase()}`, worktree, 'main')
   await writeFile(join(tmp, 'workers', `${terminal}.json`), JSON.stringify({ state: 'live', name: key.toLowerCase(), cwd: worktree, labels: {} }))
-  if (how === 'dispatched') {
-    await dispatchedTo(id, terminal)
-    await boardCliAsSession('aaaa1111-0000', worktree, 'claim', key)
-  } else await boardCliAsSessionIn(terminal, 'aaaa1111-0000', worktree, 'claim', key)
+  await dispatchedTo(id, terminal)
+  await boardCliAsSession('aaaa1111-0000', worktree, 'claim', key)
   await writeFile(join(tmp, `pr-${key}.json`), JSON.stringify(pr))
   return { id, worktree }
 }
@@ -153,7 +149,6 @@ async function mergeAsTheWorker(key: string, terminal: string, worktree: string,
   return { ...r, hc: await read(hcLog), gh: await read(ghLog), ghTokens: (await read(`${ghLog}.tokens`)).trim().split('\n') }
 }
 
-const outsideRetire = (hc: string) => /^run --bg .* retire (\S+) --yes --wait \S+$/m.exec(hc)?.[1]
 const lastNote = async (id: string) => (await replies(id)).at(-1)?.text ?? ''
 const ORCH_SESSION = 'orch0000-0000'
 
@@ -341,21 +336,21 @@ it('prints one object for --json, merged or waiting', async () => {
   const { worktree } = await workerOnItsOwnTicket('M-JSON', 't7j')
   const merged = await mergeAsTheWorker('M-JSON', 't7j', worktree, {}, ['--json'])
   expect([merged.code, merged.stderr]).toEqual([0, ''])
-  expect(JSON.parse(merged.stdout)).toMatchObject({ pr: 5, ticket: 'M-JSON', retired: 't7j' })
+  expect(JSON.parse(merged.stdout)).toMatchObject({ pr: 5, ticket: 'M-JSON' })
   const pr = { ...greenCodePr('M-JSONW'), statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS', conclusion: '' }] }
   const waiting = await workerOnItsOwnTicket('M-JSONW', 't7w', pr)
   const r = await mergeAsTheWorker('M-JSONW', 't7w', waiting.worktree, {}, ['--json'])
   expect([r.code, r.stdout, JSON.parse(r.stderr)]).toEqual([3, '', { error: 'PR #5 还在等：CI 还在跑：test', next: '过一会儿再跑 nawaban merge 5', code: 3 }])
 })
 
-it('merges a green reviewed PR, pulls the main checkout, closes the ticket with its link, and retires the worker last', async () => {
+it('merges a green reviewed PR, pulls the main checkout, closes the ticket with its link, and leaves the worker to the patrol', async () => {
   const { id, worktree } = await workerOnItsOwnTicket('M-GO', 't74')
   await upstreamCommit('landed M-GO')
   const r = await mergeAsTheWorker('M-GO', 't74', worktree, {})
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(r.stdout).toMatchInlineSnapshot(`
-    "✓ 已合 PR #5，主检出已 pull，M-GO 已关，叫外面的 retire 收 worker t74
+    "✓ 已合 PR #5，主检出已 pull，M-GO 已关
     "
   `)
   expect(r.gh).toContain(`pr merge 5 --squash --match-head-commit ${HEAD}`)
@@ -364,24 +359,9 @@ it('merges a green reviewed PR, pulls the main checkout, closes the ticket with 
   expect(await stateOf(id)).toBe('completed')
   const all = await replies(id)
   expect(all.some((x) => x.blocks.some((b) => b.schema === 'nawaban-link' && (b.data as { ref: string }).ref === 'https://github.com/o/r/pull/M-GO'))).toBe(true)
-  expect(all.at(-1)?.text).toMatch(/^merge: 已合 PR #5，.*收 worker t74/)
+  expect(all.at(-1)?.text).toBe('merge: 已合 PR #5，主检出已 pull，M-GO 已关')
   expect(existsSync(worktree)).toBe(true)
-  expect(outsideRetire(r.hc)).toBe('t74')
-  expect(r.hc).not.toMatch(/^send/m)
-})
-
-it('retires the worker on a rerun once its worktree is gone, leaving a ticket assigned to it unclaimed', async () => {
-  const { worktree } = await workerOnItsOwnTicket('M-GONE', 't77', greenCodePr('M-GONE'), 'dispatched', 'gone-chan')
-  const first = await mergeAsTheWorker('M-GONE', 't77', worktree, { HC_RUN_FAIL: '1' })
-  expect(first.code).toBe(1)
-  expect(existsSync(worktree)).toBe(true)
-  const next = await ticketTheCliOwns('M-GONE-NEXT', 'gone-chan', 'cc-aaaa1111')
-  await writeFile(join(tmp, 'pr-M-GONE.json'), JSON.stringify({ ...greenCodePr('M-GONE'), state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } }))
-  await git(repo, 'worktree', 'remove', worktree)
-  const rerun = await mergeAsTheWorker('M-GONE', 't77', repo)
-  expect(rerun.code).toBe(0)
-  expect(outsideRetire(rerun.hc)).toBe('t77')
-  expect(await holderOf(next)).toBeNull()
+  expect(r.hc).not.toMatch(/^(kill|run|send)/m)
 })
 
 it('refuses when the head is not readable locally, so its workflows can not be skipped unseen', async () => {
@@ -392,49 +372,25 @@ it('refuses when the head is not readable locally, so its workflows can not be s
   expect(r.gh).not.toMatch(/^pr merge/m)
 })
 
-it('counts a worker that has already exited as retired on a rerun, even with its worktree left', async () => {
-  const { worktree } = await workerOnItsOwnTicket('M-EXITED', 't78')
-  await writeFile(join(tmp, 'workers', 't78.json'), JSON.stringify({ state: 'finished', cwd: worktree, labels: {} }))
-  await writeFile(join(tmp, 'pr-M-EXITED.json'), JSON.stringify({ ...greenCodePr('M-EXITED'), state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } }))
-  const rerun = await mergeAsTheWorker('M-EXITED', 't78', worktree)
-  expect(rerun.code).toBe(0)
-  expect(rerun.stdout).toContain('worker t78 已不在')
-  expect(rerun.hc).not.toMatch(/^(kill|send|run)/m)
-})
-
-it('tells the orchestrator when the outside retire does not start, leaving the worktree, and a rerun from its worktree starts it', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('M-KILL', 't76')
-  const first = await mergeAsTheWorker('M-KILL', 't76', worktree, { HC_RUN_FAIL: '1' })
-  expect(first.code).toBe(1)
-  expect(await stateOf(id)).toBe('completed')
-  expect(existsSync(worktree)).toBe(true)
-  expect(first.hc).toMatch(new RegExp(`^send ${ORCH} M-KILL PR #5 merge: 已合未收完 — 起不来收 worker 的 retire`, 'm'))
-  await writeFile(join(tmp, 'pr-M-KILL.json'), JSON.stringify({ ...greenCodePr('M-KILL'), state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } }))
-  const rerun = await mergeAsTheWorker('M-KILL', 't76', worktree)
-  expect(rerun.code).toBe(0)
-  expect(rerun.gh.match(/^pr merge/gm)).toHaveLength(1)
-  expect(outsideRetire(rerun.hc)).toBe('t76')
-})
-
-it('claims nothing once merged: retires the worker, leaving the pool alone', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('M-LN', 't75', greenCodePr('M-LN'), 'dispatched', 'ln-chan')
+it('claims nothing once merged, leaving the pool alone', async () => {
+  const { id, worktree } = await workerOnItsOwnTicket('M-LN', 't75', greenCodePr('M-LN'), 'ln-chan')
   const pool = await ticketTheCliOwns('M-LN-POOL', 'ln-chan')
   const r = await mergeAsTheWorker('M-LN', 't75', worktree)
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect(await stateOf(id)).toBe('completed')
   expect(await holderOf(pool)).toBeNull()
   expect(r.stdout).not.toContain('任务：')
-  expect(outsideRetire(r.hc)).toBe('t75')
+  expect(r.hc).not.toMatch(/^(kill|run)/m)
 })
 
 it('keeps a worker given another ticket with --to, unclaimed, and says to claim it', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('M-TO', 't7t', greenCodePr('M-TO'), 'dispatched', 'to-chan')
+  const { id, worktree } = await workerOnItsOwnTicket('M-TO', 't7t', greenCodePr('M-TO'), 'to-chan')
   const given = await ticketTheCliOwns('M-TO-NEXT', 'to-chan', 'cc-aaaa1111')
   const r = await mergeAsTheWorker('M-TO', 't7t', worktree)
   expect([r.code, r.stderr]).toEqual([0, ''])
   expect(await stateOf(id)).toBe('completed')
   expect(await holderOf(given)).toBeNull()
-  expect(r.stdout).toContain('M-TO-NEXT 指派给它，留着：跑 nawaban claim --ready 领')
+  expect(r.stdout).toContain('M-TO-NEXT 指派给你：跑 nawaban claim --ready 领')
   expect(r.hc).not.toMatch(/^(kill|send|run)/m)
   expect(existsSync(worktree)).toBe(true)
 })
@@ -455,54 +411,8 @@ it('refuses merge --wait, as it claims no next ticket to wait for', async () => 
   expect(r.gh).not.toMatch(/^pr merge/m)
 })
 
-it('retires a worker that took its ticket without a dispatch, found by the terminal it claimed from', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('M-SELF', 't79', greenCodePr('M-SELF'), 'claimedInItsTerminal')
-  const r = await mergeAsTheWorker('M-SELF', 't79', worktree)
-  expect(r.stderr).toBe('')
-  expect(r.code).toBe(0)
-  expect(await lastNote(id)).toMatch(/收 worker t79/)
-  expect(existsSync(worktree)).toBe(true)
-  expect(outsideRetire(r.hc)).toBe('t79')
-})
-
-it('finishes retiring a worker that took its ticket without a dispatch on a rerun after the close unset its terminal label', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('M-SELFK', 't7b', greenCodePr('M-SELFK'), 'claimedInItsTerminal')
-  const first = await mergeAsTheWorker('M-SELFK', 't7b', worktree, { HC_RUN_FAIL: '1' })
-  expect(first.code).toBe(1)
-  expect(await stateOf(id)).toBe('completed')
-  await writeFile(join(tmp, 'pr-M-SELFK.json'), JSON.stringify({ ...greenCodePr('M-SELFK'), state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } }))
-  const rerun = await mergeAsTheWorker('M-SELFK', 't7b', worktree)
-  expect(rerun.code).toBe(0)
-  expect(outsideRetire(rerun.hc)).toBe('t7b')
-})
-
-it('finds a Codex worker by the terminal that started in its worktree when neither a dispatch nor its claim recorded one', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('M-CODEX', 't7n', greenCodePr('M-CODEX'), 'claimedInItsTerminal')
-  await team.as(null).label(id, { unset: ['terminal'] })
-  const r = await mergeAsTheWorker('M-CODEX', 't7n', worktree)
-  expect([r.code, r.stderr]).toEqual([0, ''])
-  expect(outsideRetire(r.hc)).toBe('t7n')
-  expect(await lastNote(id)).toContain('收 worker t7n')
-})
-
-it('leaves a worker alone that still holds another open ticket from its terminal', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('M-BUSY', 't7e')
-  await newTask('M-BUSY-OTHER', 'm-busy')
-  await boardCliAsSessionIn('t7e', 'aaaa1111-0000', worktree, 'claim', 'M-BUSY-OTHER')
-  const r = await mergeAsTheWorker('M-BUSY', 't7e', worktree)
-  expect(r.code).toBe(0)
-  expect(await stateOf(id)).toBe('completed')
-  expect(r.hc).not.toMatch(/^(kill|send|run)/m)
-  expect(await lastNote(id)).toContain('t7e 还有 M-BUSY-OTHER，留着')
-  expect(existsSync(worktree)).toBe(true)
-})
-
-const labelTheWorkerWithItsSession = (terminal: string, worktree: string) =>
-  writeFile(join(tmp, 'workers', `${terminal}.json`), JSON.stringify({ state: 'live', name: terminal, cwd: worktree, labels: { 'revive.agent': 'claude', 'revive.session': 'aaaa1111-0000' } }))
-
 it('claims nothing for the worker when merge runs from another terminal, and leaves it with its worktree', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('M-ELSE', 't7g', greenCodePr('M-ELSE'), 'dispatched', 'else-chan')
-  await labelTheWorkerWithItsSession('t7g', worktree)
+  const { worktree } = await workerOnItsOwnTicket('M-ELSE', 't7g', greenCodePr('M-ELSE'), 'else-chan')
   const assigned = await ticketTheCliOwns('M-ELSE-NEXT', 'else-chan', 'cc-aaaa1111')
   const pooled = await ticketTheCliOwns('M-ELSE-POOL', 'else-chan')
   const r = await mergeAsTheWorker('M-ELSE', 't7g', worktree, { HC_TERMINAL_ID: 'tother' })
@@ -512,19 +422,6 @@ it('claims nothing for the worker when merge runs from another terminal, and lea
   expect(await holderOf(pooled)).toBeNull()
   expect(r.hc).not.toMatch(/^(kill|run)/m)
   expect(existsSync(worktree)).toBe(true)
-  expect(await lastNote(id)).toMatch(/worker t7g 留着：merge 不在它的终端里跑，由编排者收/)
-})
-
-it('keeps a worker that holds a claim its terminal label never reached, so a rerun claims no second ticket', async () => {
-  const { worktree } = await workerOnItsOwnTicket('M-UNLAB', 't7i', greenCodePr('M-UNLAB'), 'dispatched', 'unlab-chan')
-  const held = await ticketTheCliOwns('M-UNLAB-HELD', 'unlab-chan')
-  await boardCliAsSession('aaaa1111-0000', worktree, 'board', 'tasks', 'claim', held, '--as', 'cc-aaaa1111')
-  const spare = await ticketTheCliOwns('M-UNLAB-SPARE', 'unlab-chan')
-  const r = await mergeAsTheWorker('M-UNLAB', 't7i', worktree)
-  expect(r.stderr).toBe('')
-  expect(r.code).toBe(0)
-  expect(await holderOf(spare)).toBeNull()
-  expect(r.hc).not.toMatch(/^(kill|run)/m)
 })
 
 it('backs the board up before pulling a schema change into the plugin, whatever this PR touched', async () => {
@@ -878,7 +775,7 @@ const OPENED_BEFORE_THE_GATE = '2026-11-01T00:00:00Z'
 const VERIFIER_SESSION = 'feed1111-0000'
 
 async function greenPrChanging(key: string, terminal: string, paths: string[], channel = 'nawaban', createdAt = OPENED_AFTER_THE_GATE) {
-  const { id, worktree } = await workerOnItsOwnTicket(key, terminal, greenCodePr(key), 'dispatched', channel)
+  const { id, worktree } = await workerOnItsOwnTicket(key, terminal, greenCodePr(key), channel)
   const pushed = async () => {
     for (const path of paths) {
       await mkdir(join(worktree, path, '..'), { recursive: true })
@@ -979,7 +876,7 @@ it('needs a run for a path moved out of what users see', async () => {
 })
 
 it('needs a run when the diff can not be read', async () => {
-  const { id, worktree } = await workerOnItsOwnTicket('V-NODIFF', 't99c', { ...greenCodePr('V-NODIFF'), createdAt: OPENED_AFTER_THE_GATE }, 'dispatched', 'nawaban')
+  const { id, worktree } = await workerOnItsOwnTicket('V-NODIFF', 't99c', { ...greenCodePr('V-NODIFF'), createdAt: OPENED_AFTER_THE_GATE }, 'nawaban')
   const r = await mergeAsTheWorker('V-NODIFF', 't99c', worktree)
   expect(r.code).toBe(1)
   expect(await lastNote(id)).toContain('核不出改了哪些文件')

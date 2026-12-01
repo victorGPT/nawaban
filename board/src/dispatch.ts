@@ -57,7 +57,7 @@ const LANE_NOTE = /^\s*lane:\s*(\S.*?)\s*$/
 const BRIEF_NOTE = '派发 brief：'
 const NEXT_BRIEF = '照票正文和票上最新的决定'
 const ACCEPTED_BY_THE_BODY = '照票正文的完成标准逐条贴证据；做不到的写天花板和原因'
-export const NEXT_ACCEPT = '照票上 Acceptance criteria；开 PR 不合并'
+const NEXT_ACCEPT = '照票上 Acceptance criteria；开 PR 不合并'
 type Agent = keyof typeof WORKER_ARGV
 const isAgent = (name: string): name is Agent => Object.hasOwn(WORKER_ARGV, name)
 const USAGE = `用法：nawaban dispatch <票 | --name <worker> --brief "<目标、范围>" --accept "<怎样算做完>"> [--brief "<票正文之外的>"] [--check '<验收命令>']... [--agent ${Object.keys(WORKER_ARGV).join('|')}] [--model <m>] [--to <终端>]`
@@ -298,7 +298,7 @@ async function worktreeFor(root: string, name: string, t: Takeover | null): Prom
   return { path, branch, branchIsNew }
 }
 
-const MERGE_LINE = `收尾：验收没说不合并时，PR 的 CI 绿、评论里贴了带 head sha 的「Codex review：无挡…」之后，跑 nawaban merge <PR 号>：它合并、关票、收掉 worktree 和终端。票登记了 KR 时，merge 带上 --kr "<KR>=<后值> 实测|预计"`
+const MERGE_LINE = `收尾：验收没说不合并时，PR 的 CI 绿、评论里贴了带 head sha 的「Codex review：无挡…」之后，跑 nawaban merge <PR 号>：它合并、关票；worktree 和终端由巡检收。票登记了 KR 时，merge 带上 --kr "<KR>=<后值> 实测|预计"`
 
 const MERGE_LINE_WITH_NO_TICKET_FOR_NAWABAN_MERGE_TO_FIND = '收尾：验收没说不合并时，PR 的 CI 绿之后按仓库文档（如 docs/agents/review.md）的合并方式合；这次没有票，别用 nawaban merge'
 
@@ -515,7 +515,7 @@ export async function claimReady(project: string | undefined): Promise<Said> {
   return { done: `领到 ${row(task)}`, more: brief, json: { task, brief } }
 }
 
-export const envReachingThisBoardWithoutToken = () => ENV_NAMING_THIS_BOARD_AND_CODEX_CONFIG_NOT_THE_BOARD_TOKEN.flatMap((k) => (process.env[k] ? [`${k}=${process.env[k]}`] : []))
+const envReachingThisBoardWithoutToken = () => ENV_NAMING_THIS_BOARD_AND_CODEX_CONFIG_NOT_THE_BOARD_TOKEN.flatMap((k) => (process.env[k] ? [`${k}=${process.env[k]}`] : []))
 
 async function startWorkerElseRemoveWorktree(c: Checked, a: Args, wt: Worktree, brief: string): Promise<string> {
   const env = [...envReachingThisBoardWithoutToken(), ...ENV_LEAVING_THE_INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES[a.agent]]
