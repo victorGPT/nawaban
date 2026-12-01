@@ -40,7 +40,7 @@ export function profile(): string {
 }
 
 export const key = (m: MessageView) => m.labels.key ?? m.id
-const title = (m: MessageView) => m.text.split('\n')[0]
+export const title = (m: MessageView) => m.text.split('\n')[0]!
 const clock = (iso: string) => new Date(iso).toTimeString().slice(0, 5)
 export const live = (m: MessageView) => {
   const claim = m.task?.claim
