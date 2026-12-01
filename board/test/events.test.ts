@@ -135,6 +135,7 @@ it('refuses a card longer than the decision-maker reads, and writes nothing', as
 })
 
 it.each([
+  ['背景：x 决定：y 否决方案：a 否决方案：b', { question: 'x', verdict: 'y', rejected: ['a', 'b'], by: 'agent' }],
   ['背景：x 决定：y 否决方案：z', { question: 'x', verdict: 'y', rejected: ['z'], by: 'agent' }],
   ['不写「挡合并」，取代旧的一条。背景：第三次返工。否决方案：保留，两种打架。', { question: '第三次返工。', verdict: '不写「挡合并」，取代旧的一条。', rejected: ['保留，两种打架。'], by: 'agent' }],
 ])('takes a decision whose labels share one line: %s', async (body, data) => {
