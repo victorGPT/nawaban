@@ -169,6 +169,7 @@ it('takes the title of the ticket as the background of a decision that gives non
 it.each([
   ['a word meaning progress', ['progress', '已完成：x']],
   ['its Chinese spelling', ['进展', '已完成：x']],
+  ['its Chinese spelling beside --body', ['进展', '--body', '已完成：x']],
   ['a result in words, with no --kr', ['result', '已完成：x']],
   ['the body in place of a kind --kind already gives', ['--kind', 'note', '已完成：x']],
 ])('takes as a note %s', async (_, words) => {

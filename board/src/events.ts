@@ -331,8 +331,8 @@ export function event(argv: string[], run: Run, team: Team): Promise<number> {
   return answer(argv, async () => {
     const { values, positionals, tokens } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS, tokens: true })
     const [ref, first, second, ...extra] = positionals
-    const onlyWordAfterTheTicket = second === undefined ? first : undefined
-    const isABody = onlyWordAfterTheTicket !== undefined && (values.kind === undefined ? SENTENCE_NO_KIND_IS_SPELLED_LIKE.test(onlyWordAfterTheTicket) : !KINDS.includes(onlyWordAfterTheTicket as Kind))
+    const onlyWordAfterTheTicket = second === undefined && values.body === undefined && values['body-file'] === undefined ? first : undefined
+    const isABody = onlyWordAfterTheTicket !== undefined && !WORDS_MEANING_NOTE.includes(onlyWordAfterTheTicket) && (values.kind === undefined ? SENTENCE_NO_KIND_IS_SPELLED_LIKE.test(onlyWordAfterTheTicket) : !KINDS.includes(onlyWordAfterTheTicket as Kind))
     const bodyWord = isABody ? onlyWordAfterTheTicket : second
     const kindWord = isABody ? undefined : first
     if (kindWord !== undefined && values.kind !== undefined && kindWord !== values.kind) {
