@@ -204,7 +204,7 @@ const COMMANDS: Record<string, Command> = {
     ],
     run: (rest) => dispatch(rest),
   },
-  merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票，收掉 worker', flags: [['--json', '输出 JSON']], run: (rest) => merge(rest) },
+  merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票；worker 由巡检收', flags: [['--json', '输出 JSON']], run: (rest) => merge(rest) },
   retire: {
     group: '少用',
     usage: 'retire [终端]...',
