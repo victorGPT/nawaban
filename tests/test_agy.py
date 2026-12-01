@@ -113,6 +113,9 @@ def test_an_agy_file_write_by_the_declared_orchestrator_is_denied_and_a_command_
     write = {**call, "toolCall": {"name": "write_to_file", "args": {"TargetFile": str(proj / "a.py")}}}
     answer = run(ROOT, "PreToolUse", write, env)
     assert answer["decision"] == "deny" and "nawaban dispatch" in answer["reason"]
+    read = {**call, "toolCall": {"name": "read_file", "args": {"Path": str(proj / "a.py")}}}
+    assert run(ROOT, "PreToolUse", read, env)["decision"] == "deny"
+    assert run(ROOT, "PreToolUse", {**read, "toolCall": {"name": "read_file", "args": {"Path": str(proj / "AGENTS.md")}}}, env)["decision"] == "allow"
     assert run(ROOT, "PreToolUse", call, env)["decision"] == "allow"
 
 

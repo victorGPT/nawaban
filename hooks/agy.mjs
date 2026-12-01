@@ -14,6 +14,8 @@ const claudeHooks = (event, keep = () => true) => () =>
 const FILE_WRITING_TOOLS = new Set(["write_to_file", "replace_file_content", "multi_replace_file_content"]);
 const asClaudeTool = (call) => FILE_WRITING_TOOLS.has(call?.name)
   ? { tool_name: "Write", tool_input: { file_path: call.args?.TargetFile ?? "" } }
+  : call?.name === "read_file"
+  ? { tool_name: "Read", tool_input: { file_path: call.args?.Path ?? "" } }
   : { tool_name: "Bash", tool_input: { command: call?.args?.CommandLine ?? "" } };
 const isPendingLine = (command) => command.includes(PENDING_LINE);
 
