@@ -10,8 +10,6 @@ import { local } from '@vercel/board/backend-local'
 import { deliverAsSignedWebhook, importOnlySync, pollRepo, recordRound, refusingGithubWrites, switchOnceEveryOpenIssueHasATask, type Reader } from '../src/github-sync.ts'
 import { markerOf, openIssuesWithoutAnOpenTask, settleIssueTasks } from '../src/github-tasks.ts'
 import { pushRepo, writtenHereFirst, type Poster } from '../src/github-push.ts'
-import { mergeGate } from '../src/impact.ts'
-import { load } from '../src/okr.ts'
 import { editingAsTheRootsAuthor, listen, verifier } from '../src/server.ts'
 import { registerSchemas } from '../src/schemas.ts'
 
@@ -185,71 +183,28 @@ describe('编排者窗口：GitHub 同步仓库和板上项目结果相同', () 
   }
 })
 
-async function mergeGateFor(body: string) {
-  await writeFile(join(tmp, 'pr.json'), JSON.stringify({ number: 7, title: 'feat: x', body, headRefName: 'feat-x' }))
-  const path = process.env.PATH
-  process.env.PATH = env.PATH
-  try {
-    return await mergeGate('gh pr merge 7', checkouts.roubao!, team, dir)
-  } finally {
-    process.env.PATH = path
-  }
-}
-
-const declared = (objective: string, krs: object[]) => block('nawaban-impact@1', { objective, krs })
-
-async function placeholderThreadDeclaring(number: number, declaration: string) {
+async function placeholderThread(number: number) {
   const root = await team.post('roubao', {
     id: `issue-root-${number}`,
     text: `Issue #${number}\nhttps://github.com/${REPO}/issues/${number}`,
     labels: { issue: `${REPO}#${number}`, key: `ROUBAO-${number}`, 'title-awaits-github': 'yes' },
   })
   await team.sync(root.id, `github:${REPO}:issue:${number}`)
-  await team.reply(root.id, { text: declaration })
+  await team.reply(root.id, { text: '早先记的' })
 }
 
-describe('板上早先搬来的声明', () => {
-  it('还没拉到的 issue 先挂占位线程，轮询拉到后同一条线程变成票、换上标题，声明还在上面', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    const kr = { name: '意图准确率', dir: '↑', before: '91', after: '93', basis: '实测' }
-    await placeholderThreadDeclaring(1740, declared('听得懂需求', [kr]))
-    world.issues.push(issue(1740))
-    await poll()
-    const { messages } = await team.channel('roubao').messages()
-    const roots = messages.filter((m) => m.labels.issue === `${REPO}#1740`)
-    expect(roots).toHaveLength(1)
-    expect(roots[0]!.labels).toMatchObject({ key: 'ROUBAO-1740' })
-    expect(roots[0]!.labels['title-awaits-github']).toBeUndefined()
-    expect(roots[0]!.text.split('\n')[0]).toBe('issue 1740')
-    expect(roots[0]!.task?.state).toBe('ready')
-    const { replies } = await team.thread(roots[0]!.id)
-    expect(replies.flatMap((r) => r.blocks).filter((b) => b.schema === 'nawaban-impact').map((b) => b.data)).toEqual([{ objective: '听得懂需求', krs: [kr] }])
-  })
-
-  it('永远拉不到的旧 issue 只留占位线程：不进票的列表，OKR 照样读到它的声明', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    await placeholderThreadDeclaring(5, declared('听得懂需求', [{ name: '意图准确率', dir: '=' }]))
-    expect(await nawaban(checkouts.roubao!, 'list', '--project', 'roubao')).not.toContain('ROUBAO-5')
-    const { declared: read } = await load(team, 'roubao')
-    expect([...read.values()].flat().map((d) => d.ticket).sort()).toEqual(['ROUBAO-1740', 'ROUBAO-5'])
-    expect(githubWrites).toEqual([])
-  })
+it('还没拉到的 issue 先挂占位线程，轮询拉到后同一条线程变成票、换上标题，回复还在上面', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+  await placeholderThread(1740)
+  world.issues.push(issue(1740))
+  await poll()
+  const roots = (await team.channel('roubao').messages()).messages.filter((m) => m.labels.issue === `${REPO}#1740`)
+  expect(roots).toHaveLength(1)
+  expect(roots[0]!.labels['title-awaits-github']).toBeUndefined()
+  expect([roots[0]!.text.split('\n')[0], roots[0]!.task?.state]).toEqual(['issue 1740', 'ready'])
+  expect((await team.thread(roots[0]!.id)).replies.map((r) => r.text)).toContain('早先记的')
 })
 
-describe('同步仓库的合并锁、旧 CLI 的声明、待决', () => {
-  it('板上的合并锁认 Closes #N，在 issue 线程上找声明', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    expect(await mergeGateFor('Closes #1740')).toBeNull()
-    expect(await mergeGateFor('Closes #1730')).toContain('ROUBAO-1730')
-    expect(await mergeGateFor('Closes #17300')).toContain('没写到项目 roubao 的任何一张票')
-  })
-
-  it('GitHub 上重开过的票，声明在新票或原 issue 线程上都算', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    const { task: finishedBeforeTheReopenKeptItsIssueButNotItsKey } = await team.tasks.create('roubao', { text: 'Issue #1760: 重开过\nx', labels: { issue: `${REPO}#1760`, state: 'open' } })
-    const root = finishedBeforeTheReopenKeptItsIssueButNotItsKey
-    const { task } = await team.tasks.create('roubao', { text: '重开过（GitHub 上重开）', labels: { key: 'ROUBAO-1760', 'issue-root': root.id } })
-    expect(await mergeGateFor('Closes #1760')).toContain('ROUBAO-1760')
-    const declaration = declared('无', [])
-    await team.reply(task.id, { text: declaration })
-    expect(await mergeGateFor('Closes #1760')).toBeNull()
-  })
+describe('同步仓库的待决', () => {
 
   it('切过去以后同步仓库的待决记在板上的票上，不再经旧 CLI 写 GitHub', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
     const card = {
@@ -266,10 +221,8 @@ describe('同步仓库的合并锁、旧 CLI 的声明、待决', () => {
   })
 })
 
-const impactSaidOnGithub = (body: string, more: Record<string, string> = {}) => `影响：${body}\n\n<!-- nawaban ${JSON.stringify({ v: 1, uid: `u-${world.comments.length}`, kind: 'impact', author: 'cc-x', terminal: null, at: 1, body, ...more }).replace(/-/g, '\\u002d')} -->`
-
 describe('切过去以后板 CLI 是唯一写路径：每种写入经发件箱推到 GitHub 恰好一条', () => {
-  it('ask、resolve、claim（带影响）、note、decision、link、release、close 各推一条，再推一轮不重发', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+  it('ask、resolve、claim、note、decision、link、release、close 各推一条，再推一轮不重发', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
     const config = join(dir, 'github-sync.json')
     const without = await readFile(config, 'utf8')
     await writeFile(config, JSON.stringify({ ...JSON.parse(without), push: [REPO] }))
@@ -305,25 +258,23 @@ describe('切过去以后板 CLI 是唯一写路径：每种写入经发件箱�
         [1795, '待决', 'ask'],
         [1795, '已决', 'resolve'],
         [1795, '认领', 'claim'],
-        [1795, '影响', 'impact'],
         [1795, '进展', 'note'],
         [1795, '决定', 'decision'],
         [1795, 'PR', 'link'],
         [1795, '交还', 'release'],
       ])
       expect(posted[0]!.body).toContain('备选方案：\n- A｜快｜双向门\n- B｜稳｜单向门\n建议：A')
-      expect(markerOf(posted[3]!.body)?.body).toBe('O 无')
-      expect(posted[6]!.body.startsWith(`PR：https://github.com/${REPO}/pull/9\n`)).toBe(true)
+      expect(posted[5]!.body.startsWith(`PR：https://github.com/${REPO}/pull/9\n`)).toBe(true)
       expect([assigned, states]).toEqual([[true, false], ['completed']])
       expect(await pushRepo(team, 'roubao', REPO, poster)).toEqual({ unpushed: 0 })
-      expect([posted.length, states.length]).toEqual([8, 1])
+      expect([posted.length, states.length]).toEqual([7, 1])
       for (const p of posted) commentOn(1795, p.body)
       await poll()
       const thread = (await team.thread((await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1795' } })).tasks[0]!.message.id)).replies
       expect(thread.filter((r) => r.from === 'github' && markerOf(r.text))).toEqual([])
       await say('close', 'ROUBAO-1795', '--reopen')
       await pushRepo(team, 'roubao', REPO, poster)
-      expect([posted.length, states]).toEqual([8, ['completed', 'open']])
+      expect([posted.length, states]).toEqual([7, ['completed', 'open']])
     } finally {
       await writeFile(config, without)
     }
@@ -373,57 +324,6 @@ describe('切到板上后 roubao worker 照旧的写法', () => {
     expect(delivered).toEqual([])
   })
 
-  it('GitHub 上已记的影响入站成板上的声明，merge.sh 的影响闸放行，重跑不多一条', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    world.issues.push(issue(1780), issue(1781))
-    commentOn(1780, impactSaidOnGithub('O 听得懂需求 · 意图准确率=↑ 91→93 实测'))
-    commentOn(1780, impactSaidOnGithub('O 无'))
-    await poll()
-    await poll()
-    const id = (await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1780' } })).tasks[0]!.message.id
-    const declared = (await team.thread(id)).replies.flatMap((r) => r.blocks).filter((b) => b.schema === 'nawaban-impact').map((b) => b.data)
-    expect(declared).toEqual([
-      { objective: '听得懂需求', krs: [{ name: '意图准确率', dir: '↑', before: '91', after: '93', basis: '实测' }] },
-      { objective: '无', krs: [] },
-    ])
-    await writeFile(join(tmp, 'pr.json'), JSON.stringify({ number: 8, title: 'fix: y', body: 'Closes #1780', headRefName: 'fix-y' }))
-    const passed = await hook('board-impact-guard.sh', checkouts.roubao!, { tool_name: 'Bash', tool_input: { command: 'scripts/merge.sh 8' } })
-    expect([passed.code, passed.out, passed.err]).toEqual([0, '', ''])
-    await writeFile(join(tmp, 'pr.json'), JSON.stringify({ number: 9, title: 'fix: z', body: 'Closes #1781', headRefName: 'fix-z' }))
-    const stopped = await hook('board-impact-guard.sh', checkouts.roubao!, { tool_name: 'Bash', tool_input: { command: 'scripts/merge.sh 9' } })
-    expect(stopped.out + stopped.err).toContain('ROUBAO-1781')
-    expect(githubWrites).toEqual([])
-  })
-
-  it('GitHub 上改了或删了影响评论，板上的声明跟着改、跟着撤，合并锁随之拦', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    world.issues.push(issue(1782))
-    commentOn(1782, impactSaidOnGithub('O 无'))
-    await poll()
-    const id = (await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1782' } })).tasks[0]!.message.id
-    const declared = async () => (await team.thread(id)).replies.filter((r) => !r.deleted).flatMap((r) => r.blocks).filter((b) => b.schema === 'nawaban-impact').map((b) => b.data)
-    expect(await declared()).toEqual([{ objective: '无', krs: [] }])
-    const said = world.comments.at(-1)!
-    Object.assign(said, { body: impactSaidOnGithub('O 听得懂需求 · 意图准确率==') , updated_at: tick() })
-    world.issues.find((i) => i.number === 1782)!.updated_at = said.updated_at as string
-    await poll()
-    expect(await declared()).toEqual([{ objective: '听得懂需求', krs: [{ name: '意图准确率', dir: '=' }] }])
-    world.comments.splice(world.comments.indexOf(said), 1)
-    const deliver = deliverAsSignedWebhook((request) => team.fetch(request), url, WEBHOOK)
-    await deliver('issue_comment', { action: 'deleted', issue: world.issues.find((i) => i.number === 1782), comment: { ...said, body: '' }, repository: await reader.one(`repos/${REPO}`), sender: yue })
-    await poll()
-    expect(await declared()).toEqual([])
-    expect(await mergeGateFor('Closes #1782')).toContain('ROUBAO-1782')
-  })
-
-
-  it('板上推出去的 toward|away|hold 影响，换一块板读回来是 v2 声明，带着 change', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    world.issues.push(issue(1797))
-    commentOn(1797, impactSaidOnGithub('O 听得懂需求 · 意图准确率=toward', { change: 'measure' }))
-    await poll()
-    const id = (await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1797' } })).tasks[0]!.message.id
-    const declared = (await team.thread(id)).replies.flatMap((r) => r.blocks).filter((b) => b.schema === 'nawaban-impact')
-    expect(declared.map((b) => [b.version, b.data])).toEqual([[2, { objective: '听得懂需求', change: 'measure', krs: [{ name: '意图准确率', heading: 'toward' }] }]])
-  })
-
   it('GitHub 上的待决被板上的 resolve 答了，下一轮结算不再挂起这张票', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
     world.issues.push(issue(1798))
     await poll()
@@ -440,15 +340,6 @@ describe('切到板上后 roubao worker 照旧的写法', () => {
     expect((await held())?.reason).toContain('那 C 呢？')
   })
 
-  it('旧 CLI 写的影响里 KR 带尾随空白，照样读成声明', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    world.issues.push(issue(1804))
-    commentOn(1804, impactSaidOnGithub('O 听得懂需求 · 意图准确率==  · 意图准确率=↑ 91→93 实测 '))
-    await poll()
-    const id = (await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1804' } })).tasks[0]!.message.id
-    const declared = (await team.thread(id)).replies.flatMap((r) => r.blocks).filter((b) => b.schema === 'nawaban-impact').map((b) => b.data)
-    expect(declared).toEqual([{ objective: '听得懂需求', krs: [{ name: '意图准确率', dir: '=' }, { name: '意图准确率', dir: '↑', before: '91', after: '93', basis: '实测' }] }])
-  })
-
   it('重开过两次的票，前一张票上记的回复推出去以后读回来也认得是回声', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
     const { task: root } = await team.tasks.create('roubao', { text: '原 issue', labels: { issue: `${REPO}#1799` } })
     const { task: first } = await team.tasks.create('roubao', { text: '第一次重开，key 已经交出去', labels: { 'issue-root': root.id } })
@@ -456,26 +347,6 @@ describe('切到板上后 roubao worker 照旧的写法', () => {
     const said = await team.reply(first.id, { text: '进展一句', labels: { 'github-push': 'note' } })
     const echo = `进展：进展一句\n\n<!-- nawaban ${JSON.stringify({ v: 1, uid: said.id, kind: 'note', body: '进展一句' })} -->`
     expect(await writtenHereFirst(team, 'roubao', REPO, 1799, echo)).toBe(true)
-  })
-
-  it('影响评论先去掉 marker 再改回来，板上的声明先撤再补', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    world.issues.push(issue(1802))
-    commentOn(1802, impactSaidOnGithub('O 无'))
-    await poll()
-    const id = (await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1802' } })).tasks[0]!.message.id
-    const declared = async () => (await team.thread(id)).replies.filter((r) => !r.deleted).flatMap((r) => r.blocks).filter((b) => b.schema === 'nawaban-impact').length
-    const said = world.comments.at(-1)!
-    const edit = async (body: string) => {
-      Object.assign(said, { body, updated_at: tick() })
-      world.issues.find((i) => i.number === 1802)!.updated_at = said.updated_at as string
-      await poll()
-    }
-    const counts = [await declared()]
-    await edit('影响：随手写的，不算')
-    counts.push(await declared())
-    await edit(impactSaidOnGithub('O 无'))
-    counts.push(await declared())
-    expect(counts).toEqual([1, 0, 1])
   })
 
   it('GitHub 待决挂住的票在 GitHub 上关了又重开，板上在新票上答了，下一轮不再挂起', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
@@ -494,23 +365,5 @@ describe('切到板上后 roubao worker 照旧的写法', () => {
     await nawaban(checkouts.roubao!, 'event', 'ROUBAO-1801', 'resolve', '走 A')
     await poll()
     expect((await current()).task?.blocked ?? null).toBeNull()
-  })
-
-  it('升级前 hook 已经记过的影响，GitHub 上同一条评论入站时不再另记一份', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    world.issues.push(issue(1805))
-    await poll()
-    const id = (await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1805' } })).tasks[0]!.message.id
-    await team.reply(id, { text: declared('无', []) })
-    commentOn(1805, impactSaidOnGithub('O 无'))
-    await poll()
-    expect((await team.thread(id)).replies.filter((r) => !r.deleted).flatMap((r) => r.blocks).filter((b) => b.schema === 'nawaban-impact')).toHaveLength(1)
-  })
-
-  it('读不懂的影响评论让这一轮结算失败：没核对完就不切换', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
-    world.issues.push(issue(1790))
-    commentOn(1790, impactSaidOnGithub('O 听得懂需求 · 乱写'))
-    const deliver = deliverAsSignedWebhook((request) => team.fetch(request), url, WEBHOOK)
-    const settle = (known: Parameters<typeof settleIssueTasks>[3]) => settleIssueTasks(team, 'roubao', REPO, known)
-    await expect(pollRepo(REPO, dir, reader, deliver, clock, settle).then(() => pollRepo(REPO, dir, reader, deliver, clock, settle))).rejects.toThrow('#1790：GitHub 上的影响评论读不懂：O 听得懂需求 · 乱写')
   })
 })

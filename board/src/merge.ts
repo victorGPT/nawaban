@@ -9,16 +9,16 @@ import { parseArgs, promisify } from 'node:util'
 import { block, board, type MessageView } from '@vercel/board'
 import { checksOf, envReachingThisBoardWithoutToken, everyTerminalDispatchedOn, finishAfterOwnScript, lastDispatchOf, mainCheckoutRealPathOf, NEXT_ACCEPT, orchestratorToReportTo, ownMergeScriptOf, repositoryOfProject, stdoutOrNullOnFailure, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf } from './dispatch.ts'
 import { githubTokenOf } from './github-account.ts'
-import { mergeGate, projectOf, tasksThePullRequestNames } from './impact.ts'
+import { projectOf, tasksThePullRequestNames } from './repos.ts'
 import { checkName, checkPassed, checkPending, checkSucceeded, type Check } from './pulls.ts'
 import { copyOfTheBoardIn } from './backup.ts'
 import { DIR } from './server.ts'
-import { all, closeDone, everyActorWhoClaimed, everyReplyOf, forgetTheClaimOf, live, profile, reclaimedIfItLapsedInMyHands, resolve, resultsOf, runVerdictOf, whyNotCloseable } from './tasks.ts'
+import { all, closeDone, everyActorWhoClaimed, everyReplyOf, forgetTheClaimOf, live, profile, reclaimedIfItLapsedInMyHands, resolve, runVerdictOf } from './tasks.ts'
 import { answer, EXIT, Refused, upstreamAnswer, type Said } from './said.ts'
 
 const exec = promisify(execFile)
 const RETIRE_RETRIES_WHILE_THE_WORKER_OR_THE_MACHINE_IS_BUSY_FOR = '30m'
-const USAGE = `用法：nawaban merge <PR 号> [--kr "<KR 名>=<后值> 实测|预计"]...`
+const USAGE = '用法：nawaban merge <PR 号>'
 const PR_FIELDS = 'number,state,url,title,body,createdAt,headRefName,headRefOid,files,statusCheckRollup,comments,mergeCommit'
 const NO_BLOCKER_REVIEW_LINE = /(?:review|评审结论)[:：]\s*无挡/i
 const SHA_PREFIX_A_REVIEW_NAMES = /\b[0-9a-f]{7,40}\b/gi
@@ -60,7 +60,7 @@ type Outcome =
   | { kind: 'refused'; why: string; next?: string }
   | { kind: 'mergedButUnfinished'; left: string }
   | { kind: 'done'; did: string[]; thenRetire: string | null }
-type Run = { n: string; kr: string[]; task: MessageView | null; root: string | null }
+type Run = { n: string; task: MessageView | null; root: string | null }
 type Seen = { task: MessageView; terminal: string | null }
 
 const failureOf = (error: unknown) => String((error as { stderr?: string }).stderr || (error as Error).message).trim()
@@ -201,7 +201,7 @@ function heldByThisSession(task: MessageView): string | null {
   return live && claim.actor.endsWith(`+${me}`) ? null : `${task.labels.key ?? task.id} 不在 ${me} 手里：持票的 worker 才能合并（先 claim）`
 }
 
-async function gateBeforeTheIrreversibleMerge(pr: PullRequest, task: MessageView, kr: string[]): Promise<Outcome | null> {
+async function gateBeforeTheIrreversibleMerge(pr: PullRequest, task: MessageView): Promise<Outcome | null> {
   const notMine = heldByThisSession(task)
   if (notMine) return { kind: 'refused', why: notMine }
   if (pr.state !== 'OPEN') return { kind: 'refused', why: `PR #${pr.number} 是 ${pr.state}，不是 OPEN` }
@@ -212,16 +212,8 @@ async function gateBeforeTheIrreversibleMerge(pr: PullRequest, task: MessageView
   }
   const unanswered = await cloudCodexFindingsNotAnswered(pr)
   if (unanswered) return unanswered
-  const notRun = await notRunByAnAgentThatDidNotWriteIt(pr, task)
-  if (notRun) return notRun
-  if (kr.length) await board().as(profile()).reply(task.id, resultsOf(kr))
-  const why = await mergeGate(`gh pr merge ${pr.number}`, process.cwd(), board(), DIR)
-  if (why) return { kind: 'refused', why }
-  const unreported = await whyNotCloseable(task.id)
-  return unreported ? { kind: 'refused', why: `${unreported.split('\n')[0]}：合并前就要报，nawaban merge ${pr.number} ${unreportedKrFlags(unreported)}` } : null
+  return notRunByAnAgentThatDidNotWriteIt(pr, task)
 }
-
-const unreportedKrFlags = (why: string) => why.split('\n').slice(1).join(' ').match(/--kr "[^"]*"/g)?.join(' ') ?? '--kr "<KR 名>=<后值> 实测|预计"'
 
 async function mergedAtHead(pr: PullRequest): Promise<boolean> {
   const again = await viewOf(String(pr.number)).catch(() => null)
@@ -441,7 +433,7 @@ async function outcomeOf(r: Run): Promise<Outcome> {
     const ownScript = await refusedWhereTheRepositoryHasItsOwnMergeScript(pr, r.task)
     if (ownScript) return ownScript
     r.task = await reclaimedIfItLapsedInMyHands(r.task)
-    const gate = await gateBeforeTheIrreversibleMerge(pr, r.task, r.kr)
+    const gate = await gateBeforeTheIrreversibleMerge(pr, r.task)
     if (gate) return gate
     const checks = checksOf((await board().thread(r.task.id)).replies)
     const failed = checks.length ? await checksThenMergeAsOneTasksRunElseWhyNot(pr, r.task, checks) : await mergeElseWhyNot(pr)
@@ -510,7 +502,7 @@ export function merge(argv: string[]): Promise<number> {
     const [n] = parsed.positionals
     if (parsed.positionals.length !== 1 || !/^\d+$/.test(n!)) throw new Refused(USAGE, EXIT.misused)
     process.env.GH_TOKEN = await githubTokenOf(process.cwd())
-    const r: Run = { n: n!, kr: parsed.values.kr ?? [], task: null, root: await mainCheckoutRealPathOf(process.cwd()) }
+    const r: Run = { n: n!, task: null, root: await mainCheckoutRealPathOf(process.cwd()) }
     profile()
     return report(await outcomeOf(r), r)
   })

@@ -555,8 +555,8 @@ export default class NawabanBoard extends View {
 
   krFacts(k, o) {
     return [[o.value, k.value], [o.target, k.target], [o.asOf, k.as_of && isoMonthDay(k.as_of)], [o.source, k.source], [o.trendLabel, k.trend],
-      ...(k.missed_rounds > 0 ? [["", o.rounds(k.missed_rounds)]] : []), ...(k.wait ? [[o.wait, k.wait]] : []),
-      ...(k.mismatch ? [["", k.mismatch]] : []), ...(k.failure ? [[o.failure, k.failure]] : []), ...(k.series ? [["", k.series]] : [])];
+      ...(k.wait ? [[o.wait, k.wait]] : []),
+      ...(k.failure ? [[o.failure, k.failure]] : []), ...(k.series ? [["", k.series]] : [])];
   }
 
   noteHover(key, on, cx) {
@@ -790,8 +790,6 @@ export default class NawabanBoard extends View {
   objectiveHeading(ob, o) {
     return h_flex().flex_none().px(SPACE.m).pt(SPACE.m).pb(SPACE.s).gap(SPACE.l).items_baseline()
       .child(div().flex_1().min_w(0).truncate().text_size(TYPE.heading).font_semibold().text_color(INK.foreground).child(ob.name))
-      .when(Boolean(ob.rulers), (el) => el.child(div().flex_none().text_size(TYPE.meta).text_color(INK.dim).child(ob.rulers)))
-      .when(Boolean(ob.scoring), (el) => el.child(div().flex_none().text_size(TYPE.meta).text_color(INK.dim).child(ob.scoring)))
       .child(div().flex_none().text_size(TYPE.meta).font_medium().text_color(OBJECTIVE_TALLY_COLOR[ob.standing]).child(ob.met + "/" + ob.total));
   }
 
@@ -836,8 +834,7 @@ export default class NawabanBoard extends View {
   krReading(k, o, quiet) {
     const dim = (text) => div().flex_none().text_color(INK.dim).child(text);
     if (!k.measured) {
-      return h_flex().gap(SPACE.s).text_size(TYPE.meta).child(div().flex_none().text_color(GAP_COLOR[k.status]).child(o.status[k.status] + " / " + o.target + " " + k.target))
-        .when(Boolean(k.score), (el) => el.child(dim("· " + k.score)));
+      return h_flex().gap(SPACE.s).text_size(TYPE.meta).child(div().flex_none().text_color(GAP_COLOR[k.status]).child(o.status[k.status] + " / " + o.target + " " + k.target));
     }
     return h_flex().flex_wrap().items_baseline().gap(SPACE.s).text_size(TYPE.meta)
       .child(div().flex_none().text_size(quiet ? TYPE.label : TYPE.body).when(!quiet, (el) => el.font_semibold())
@@ -846,8 +843,7 @@ export default class NawabanBoard extends View {
       .when(Boolean(k.gap), (el) => el.child(dim("· " + o.variance)).child(div().flex_none().text_color(GAP_COLOR[k.status]).child(k.gap)))
       .child(dim("·")).child(div().flex_none().text_color(GAP_COLOR[k.status]).child(o.status[k.status]))
       .when(Boolean(k.day), (el) => el.child(dim("· " + o.asOfShort + " " + k.day)))
-      .when(Boolean(k.interval), (el) => el.child(dim("· " + k.interval)))
-      .when(Boolean(k.score), (el) => el.child(dim("· " + k.score)))
+      .when(Boolean(k.sample), (el) => el.child(dim("· " + k.sample)))
       .when(Boolean(k.series), (el) => el.child(dim("· " + k.series)));
   }
 

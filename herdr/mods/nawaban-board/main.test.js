@@ -667,18 +667,6 @@ test("every element method the panel calls is in gpui-kit.d.ts", { skip: !dts &&
   assert.deepEqual(missing, []);
 });
 
-test("an Objective row leaves out the ↑ ↓ = tally; a KR's hover card keeps its 预期不符", () => {
-  const okr = { ...okrFixture, objectives: [{ name: "O", impacts: { "↑": 2, "↓": 1, "=": 3 },
-    krs: [{ name: "a", target: ">= 1", status: "missed", value: 0, mismatch: [{ ticket: "#5", dir: "↑" }] }] }] };
-  stored.clear();
-  const view = drawn({ okr });
-  view.pickTab("okr");
-  texts.length = 0;
-  view.render(cxOf());
-  assert.ok(!texts.some((s) => s.includes("↑2")) && texts.includes("预期不符 #5"));
-  stored.clear();
-});
-
 test("a tab pick is kept even on the tab already shown, never before the board is read, and Enter never acts on a row of a hidden tab", () => {
   stored.clear();
   const cx = cxOf(true);

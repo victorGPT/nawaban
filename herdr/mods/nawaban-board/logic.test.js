@@ -321,7 +321,7 @@ test("OKR KR rows: actual against target, the variance the right way round, and 
   assert.deepEqual([...v.objectives[0].krs, ...v.objectives[0].untestedKrs, ...v.objectives[0].metKrs].map((k) => [k.status, k.value, k.target, k.gap, k.day]), [
     ["missed", "84.6%", "≤ 20%", "-64.6 点", "11-19"], ["stale", "640ms", "< 800ms", "+160.0 ms", "10-01"],
     ["untested", "未测", "≤ 2%", null, null], ["met", "90.1%", "≥ 90%", "+0.1 点", "11-19"], ["met", "97.5%", "≥ 95%", "+2.5 点", "11-18"]]);
-  assert.deepEqual([...v.objectives[0].krs, ...v.objectives[0].untestedKrs].map((k) => k.trend), ["在变差", "没动", "首次读数"]);
+  assert.deepEqual([...v.objectives[0].krs, ...v.objectives[0].untestedKrs].map((k) => k.trend), ["在变差", "没动", "还没满一周"]);
   const odd = okrView({ ...okrFixture, objectives: [{ name: "O", krs: [{ name: "k", target: ">= 1", status: "bogus", value: 3 }] }] }, "en");
   const [bogus] = odd.objectives[0].untestedKrs;
   assert.deepEqual([bogus.status, bogus.target, bogus.gap], ["untested", ">= 1", null]);
@@ -339,19 +339,6 @@ test("the OKR section is left out with no okr.toml, an older CLI, or a reply tha
   for (const x of [null, undefined, { error: "没有 docs/agents/okr.toml" }, { projects: [] }, { ...okrFixture, objectives: [] }]) {
     assert.equal(okrView(x, "zh"), null);
   }
-});
-
-test("OKR declarations: a KR off its word says so; an older CLI's json says nothing", () => {
-  const okr = { ...okrFixture, objectives: [
-    { name: "O", impacts: { "↑": 2, "↓": 1, "=": 0 }, krs: [
-      { name: "a", target: ">= 1", status: "missed", value: 0, mismatch: [{ ticket: "#5", dir: "↑" }, { ticket: "KRI-07", dir: "=" }] },
-      { name: "b", target: ">= 1", status: "met", value: 2, mismatch: [] }] },
-    { name: "P", impacts: { "↑": 0, "↓": 0, "=": 0 }, krs: [{ name: "c", target: ">= 1", status: "untested" }] }] };
-  const v = okrView(okr, "zh");
-  assert.deepEqual([...v.objectives[0].krs, ...v.objectives[0].metKrs].map((k) => k.mismatch), ["预期不符 #5 KRI-07", null]);
-  assert.equal(okrView(okr, "en").objectives[0].krs[0].mismatch, "Not as declared #5 KRI-07");
-  const old = okrView(okrFixture, "zh");
-  assert.ok(old.objectives.every((o) => [...o.krs, ...o.untestedKrs, ...o.metKrs].every((k) => k.mismatch === null)));
 });
 
 const cardOf = (options) => ({ decision: "定不定", kr: "长对话接着轮保留全部修饰", context: "本机不跑推理", rec: "B：两台都是自己的测评机",
@@ -537,30 +524,13 @@ test("a KR whose measure failed reads 量不了 with no stale value, and a later
   assert.deepEqual([e3.value, e3.series], ["2.1%", "口径 v2 起 11-25"]);
 });
 
-test("a KR whose point meets the target but whose interval does not reads 未定 with its interval, listed above the stale ones", () => {
+test("a KR read on too few people says how many and how many it needs, listed above the stale ones", () => {
   const krs = [
     { name: "旧", target: ">= 1", target_op: ">=", target_value: 1, status: "stale", value: 2, as_of: "2026-10-01" },
-    { name: "意图", target: ">= 95", target_op: ">=", target_value: 95, unit: "%", status: "undecided", value: 97.5, as_of: "2026-11-18", interval: [87.1, 99.6] },
+    { name: "意图", target: ">= 95", target_op: ">=", target_value: 95, unit: "%", status: "undecided", value: 97.5, as_of: "2026-11-18", n: 7, min_n: 30 },
   ];
   const [o] = okrView({ objectives: [{ name: "O", krs }] }, "zh").objectives;
-  assert.deepEqual(o.krs.map((k) => [k.name, k.status, k.measured, k.interval]), [["意图", "undecided", true, "区间 [87.1, 99.6]"], ["旧", "stale", true, null]]);
+  assert.deepEqual(o.krs.map((k) => [k.name, k.status, k.measured, k.sample]), [["意图", "undecided", true, "7 人，要 30"], ["旧", "stale", true, null]]);
   assert.equal(o.standing, "unsure");
 });
 
-test("an Objective with tickets changing the measure or the gold shows how many, apart from its tally", () => {
-  const krs = [{ name: "K", target: ">= 1", target_op: ">=", target_value: 1, status: "missed", value: 0, as_of: "2026-11-18" }];
-  const [withRulers, without] = okrView({ objectives: [{ name: "O", rulers: 2, krs }, { name: "P", rulers: 0, krs }] }, "zh").objectives;
-  assert.deepEqual([withRulers.rulers, without.rulers], ["改尺子 2 张", null]);
-});
-
-test("a KR shows its kind and score, and an Objective its committed tally and aspirational average", () => {
-  const krs = [
-    { name: "C", target: "<= 0", target_op: "<=", target_value: 0, status: "met", kind: "committed", score: null, value: 0, as_of: "2026-11-18" },
-    { name: "A", target: ">= 95", target_op: ">=", target_value: 95, unit: "%", status: "missed", kind: "aspirational", score: 0.5, value: 80, as_of: "2026-11-18" },
-  ];
-  const [o] = okrView({ objectives: [{ name: "O", committed: { met: 1, total: 1 }, aspirational_score: 0.5, krs }] }, "zh").objectives;
-  assert.equal(o.scoring, "承诺 1/1 · 进取均分 0.50");
-  assert.deepEqual([...o.krs, ...o.metKrs].map((k) => [k.name, k.kind, k.score]), [["A", "进取", "分 0.50"], ["C", "承诺", null]]);
-  const [old] = okrView({ objectives: [{ name: "P", krs }] }, "zh").objectives;
-  assert.equal(old.scoring, null);
-});

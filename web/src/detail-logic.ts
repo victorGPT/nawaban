@@ -218,7 +218,6 @@ const HEADLINE_OF: Record<ItemState, (task: BoardTask, seen: { steps: Step[] | n
 const LANE_NOTE = /^lane:\s*(\S.*)$/
 const MERGED_MARK = /\smerged\b/
 const ADR_NUMBER = /\d{3,}/
-const NO_OBJECTIVE = '无'
 const CLOSED = new Set(['done', 'cancelled'])
 
 const STATE_WORDS: Record<ItemState, (waiting: boolean) => string> = {
@@ -242,12 +241,6 @@ function outputsOf(links: Event[], pulls: Record<string, PullState>): Output[] {
   const pullOf = (ref: string) => (Object.hasOwn(pulls, ref) ? pulls[ref]! : mergedPrs.has(ref) ? 'merged' : null)
   const outputs = links.map((e) => linkLabel(e.body)).map((link) => (Object.hasOwn(OUTPUT_OF, link.kind) ? OUTPUT_OF[link.kind]!(link, pullOf(link.ref)) : { label: link.label, note: null, href: link.href }))
   return outputs.filter((o, i) => outputs.findIndex((x) => x.label === o.label && x.href === o.href) === i)
-}
-
-function goalOf(events: Event[]) {
-  const impact = dataOf(events.filter((e) => e.kind === 'impact').at(-1)?.body ?? '')
-  const krs = (Array.isArray(impact.krs) ? (impact.krs as ({ name?: string } | null)[]) : []).map((k) => k?.name).filter(Boolean)
-  return impact.objective && impact.objective !== NO_OBJECTIVE ? [impact.objective, krs.join('、')].filter(Boolean).join(' / ') : null
 }
 
 function tookOf(state: ItemState, boardTask: BoardTask | null, dispatchedAt: number | null, now: number) {
@@ -288,7 +281,7 @@ export function detailView(detail: Detail, boardTask: BoardTask | null, now: num
       dispatchedAt,
       dispatcher: lastDispatch?.orchestrator ?? null,
       lane: events.map((e) => (e.kind === 'note' ? LANE_NOTE.exec(e.body.trim())?.[1]?.trim() : null)).filter(Boolean).at(-1) ?? null,
-      goal: goalOf(events),
+      goal: boardTask?.priority_kr ?? null,
       parent: detail.parent,
       children: detail.children,
       blockedBy: detail.blocked_by.filter((r) => !CLOSED.has(r.status)),

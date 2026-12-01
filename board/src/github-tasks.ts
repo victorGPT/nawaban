@@ -13,9 +13,6 @@ const HOLD_REASON_MAX = 200
 const FINISHED = new Set(['completed', 'canceled'])
 const ASK = /^\s*(?:#{1,6}\s*)?\**(?:待决|需要你定)\**\s*(?:[（(][^）)\n]*[）)])?\**\s*[：:]\**\s*/
 const RULING = /^\s*(?:#{1,6}\s*)?\**已决\**\s*(?:[（(][^）)\n]*[）)])?\**\s*[：:]/
-const KR_SAID_ON_GITHUB = /^(.+)=([↑↓=])(?:\s+(-?\d+(?:\.\d+)?%?)\s*→\s*(-?\d+(?:\.\d+)?%?)\s+(实测|预计))?$/
-const KR_HEADING_SAID_ON_GITHUB = /^(.+)=(toward|away|hold)$/
-const OBJECTIVE_SAID_ON_GITHUB = /^O (.+)$/
 const TRAILING_NAWABAN_MARKER = /\n*<!-- nawaban (\{[^\n]*\}) -->\s*$/
 
 export const keyOf = (channel: string, issue: number) => `${channel.toUpperCase()}-${issue}`
@@ -157,61 +154,12 @@ async function theOneTaskHoldingTheKey(person: Person, root: MessageView, key: s
   return current ?? (await taskOfRoot(person, root, key))
 }
 
-function declarationSaidOnGithub(said: string, change: unknown) {
-  const [head, ...krs] = said.split(' · ').map((part) => part.trim())
-  const objective = OBJECTIVE_SAID_ON_GITHUB.exec(head!)?.[1]
-  const headings = krs.map((kr) => KR_HEADING_SAID_ON_GITHUB.exec(kr))
-  if (objective && krs.length && headings.every(Boolean)) {
-    return block('nawaban-impact@2', { objective, change: typeof change === 'string' ? change : 'product', krs: headings.map((kr) => ({ name: kr![1], heading: kr![2] })) })
-  }
-  const parsed = krs.map((kr) => KR_SAID_ON_GITHUB.exec(kr))
-  if (!objective || parsed.some((kr) => !kr)) throw new Error(`GitHub 上的影响评论读不懂：${said}`)
-  return block('nawaban-impact@1', {
-    objective,
-    krs: parsed.map((kr) => Object.fromEntries(Object.entries({ name: kr![1], dir: kr![2], before: kr![3], after: kr![4], basis: kr![5] }).filter(([, v]) => v !== undefined))),
-  })
-}
-
-const DECLARES_WHAT_GITHUB_SAID_IN = 'github-impact-of'
-const declarationIdOf = (githubReply: MessageView, made: number) => 'github-impact-' + createHash('sha256').update(`${githubReply.id}\0${made}`).digest('hex').slice(0, 32)
-
 export const repliesIn = async (person: Pick<Person, 'thread'>, threads: MessageView[]) =>
   (await Promise.all(threads.map((m) => person.thread(m.id)))).flatMap((t) => t.replies)
 
 export async function repliesOnTheIssue(person: Pick<Person, 'tasks' | 'thread'>, channel: string, root: MessageView) {
   const reopened = (await person.tasks.list({ channel, state: 'all', label: { 'issue-root': root.id } })).tasks.map((t) => t.message)
   return repliesIn(person, [root, ...reopened])
-}
-
-const impactSaidIn = (githubReply: MessageView) => {
-  const marker = githubReply.deleted ? null : markerOf(githubReply.text)
-  return marker?.kind === 'impact' && typeof marker.body === 'string' ? declarationSaidOnGithub(marker.body, marker.change) : null
-}
-
-const everPosted = (person: Person, id: string) =>
-  person.posted(id).then(
-    () => true,
-    (error) => {
-      if (error instanceof BoardError && error.code === 'post_not_found') return false
-      throw error
-    },
-  )
-
-async function unusedDeclarationIdOf(person: Person, githubReply: MessageView) {
-  let made = 0
-  while (await everPosted(person, declarationIdOf(githubReply, made))) made++
-  return declarationIdOf(githubReply, made)
-}
-
-async function declareWhatGithubDeclared(person: Person, root: MessageView, replies: MessageView[]) {
-  for (const r of replies.filter((m) => m.from === 'github').sort(inGithubOrder)) {
-    const said = impactSaidIn(r)
-    const live = replies.filter((m) => !m.deleted && m.labels[DECLARES_WHAT_GITHUB_SAID_IN] === r.id)
-    const kept = said === null ? undefined : live.find((m) => m.text === said)
-    for (const stale of live.filter((m) => m !== kept)) await person.delete(stale.id)
-    const declaredHereBeforeTheSyncReadIt = said !== null && !live.length && replies.some((m) => m.from === null && !m.deleted && !m.labels[DECLARES_WHAT_GITHUB_SAID_IN] && m.text === said)
-    if (said !== null && !kept && !declaredHereBeforeTheSyncReadIt) await person.reply(root.id, { id: await unusedDeclarationIdOf(person, r), text: said, labels: { [DECLARES_WHAT_GITHUB_SAID_IN]: r.id } })
-  }
 }
 
 async function settleRoot(person: Person, root: MessageView, issue: KnownIssue, editRoot: EditRoot) {
@@ -221,7 +169,6 @@ async function settleRoot(person: Person, root: MessageView, issue: KnownIssue, 
   if (closedAs && root.labels['closed-as'] !== closedAs) await person.label(root.id, { set: { 'closed-as': closedAs } })
   let task = await theOneTaskHoldingTheKey(person, root, key)
   const { replies } = await person.thread(root.id)
-  await declareWhatGithubDeclared(person, root, replies)
   const issueOpen = root.labels.state !== 'closed'
   const reopensSeen = String(issue.reopens ?? 0)
   const reopenedOnGithubSinceTheTaskFinished = issueOpen && FINISHED.has(stateOf(task)) && (root.labels['reopens-settled'] ?? '0') !== reopensSeen

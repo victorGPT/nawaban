@@ -2,11 +2,9 @@ import { parseArgs } from 'node:util'
 import { BoardError, block, type board } from '@vercel/board'
 import { checkValue } from '@vercel/board/schemas'
 import { charsOfADecisionCard, DECISION_CARD_CHARS_AT_MOST, type DecisionCard, gapsOfADecisionCard, SCHEMAS, type SchemaId } from './schemas.ts'
-import { IMPACT_FORMAT, RESULT_FORMAT, whyNotDeclarable } from './impact.ts'
-import { registeredReadings } from './okr.ts'
 import { claimReady } from './dispatch.ts'
 import { boardDirAsConfiguredWhenAsked } from './server.ts'
-import { bodyFrom, key, live, profile, resolve, resultsOf, runVerdictOf, title } from './tasks.ts'
+import { bodyFrom, key, live, NOTHING_REGISTERED, profile, resolve, runVerdictOf, sayNothingIsRegistered, title } from './tasks.ts'
 import { answer, orRefusal, Refused } from './said.ts'
 import { pushLabelArgs } from './github-push.ts'
 import { githubRepliesOf } from './github-tasks.ts'
@@ -19,18 +17,18 @@ type Thread = Awaited<ReturnType<Team['thread']>>
 type Newest = { blocks: { schema: string }[]; text: string }
 
 const SENTENCE_NO_KIND_IS_SPELLED_LIKE = /\s|[^\x00-\x7f]/
-const KINDS = ['note', 'decision', 'link', 'ask', 'wait', 'resolve', 'impact', 'result'] as const
+const KINDS = ['note', 'decision', 'link', 'ask', 'wait', 'resolve'] as const
 type Kind = (typeof KINDS)[number]
 const WORDS_MEANING_NOTE = ['progress', '进展']
+const KINDS_NO_LONGER_KEPT = ['impact', 'result']
 const HOLD_FOR_PERSON = 'needs_input'
 const HOLD_FOR_DECISION = 'awaiting_approval'
 const ANSWER_THAT_SENDS_THE_CARD_BACK = /重发待决$/
-const KR_HEADING = /^(.+)=(toward|away|hold)\s*$/
 const TRIAGE_LABEL = /^\s*triage:\s*([\w-]+)/
 const QUESTION_AFTER_DENGNI = /等你[：:]/
 const WAIT_NOTE = '等你：'
 const USAGE = `用法：nawaban event <票> <类> [正文]（类：${KINDS.join(' ')}）`
-const DONE_LINE: Record<Kind, string> = { note: '记下进展', decision: '记下决策', link: '记下链接', ask: '记下待决，票挂起等决策者', wait: '记下等你，票挂起等决策者答复', resolve: '记下已决，挂起已解除', impact: '记下 KR 影响声明', result: '记下 KR 结果' }
+const DONE_LINE: Record<Kind, string> = { note: '记下进展', decision: '记下决策', link: '记下链接', ask: '记下待决，票挂起等决策者', wait: '记下等你，票挂起等决策者答复', resolve: '记下已决，挂起已解除' }
 const THE_OLD_FLAGS_A_POSITIONAL_REPLACES = ['kind', 'body']
 
 const OPTIONS = {
@@ -92,9 +90,7 @@ async function holdAndNewestReply(team: Team, id: string, key: string): Promise<
 
 function misuse(kind: Kind, a: Args): string | null {
   if (a.by !== undefined && (kind !== 'decision' || a.by !== 'user')) return '--by user 只跟 decision 一起用'
-  if ((a.o !== undefined) !== (kind === 'impact')) return 'impact 要 --o "<O 名>"（纯基础设施写 --o 无），也只有 impact 收 --o'
-  if (a.change !== undefined && kind !== 'impact') return '--change 只跟 impact 一起用'
-  if (kind !== 'impact' && kind !== 'result' && (a.kr?.length ?? 0) > 1) return '--kr 只给一次，impact 和 result 除外'
+  if ((a.kr?.length ?? 0) > 1) return '--kr 只给一次'
   return null
 }
 
@@ -244,33 +240,6 @@ async function ask(e: Event): Promise<number> {
 export const askOn = async (id: string, card: DecisionCard, as: string | undefined, run: Run, team: Team) =>
   holdForDecision(eventOn(id, id, { as }, run, team, await pushLabelArgs(boardDirAsConfiguredWhenAsked(), (await team.thread(id, { limit: 1 })).message, 'ask')), card)
 
-export async function registration(team: Team, id: string, o: string | undefined, specs: string[], change = 'product'): Promise<string> {
-  const headings = []
-  for (const spec of specs) {
-    const [, name, heading] = KR_HEADING.exec(spec) ?? []
-    if (!name) refuse(`--kr 写成 ${IMPACT_FORMAT}：${spec}`, 2)
-    headings.push({ name: name.trim(), heading: heading! })
-  }
-  const { channel } = (await team.thread(id, { limit: 1 })).message
-  const why = await whyNotDeclarable(boardDirAsConfiguredWhenAsked(), channel, { objective: o ?? '', krs: headings })
-  if (why) refuse(why)
-  const readings = await registeredReadings(team, channel, headings.map((k) => k.name))
-  const value = checkedBeforeAnythingLands('nawaban-impact@2', { objective: o, change, krs: headings.map((k) => ({ ...k, ...readings[k.name] })) })
-  return 'why' in value ? refuse(`${value.why}（--change product|measure|gold）`, 2) : value.text
-}
-
-async function impactShapeHereNamesAtTheBoard(e: Event): Promise<number> {
-  const { a } = e
-  if (a.body || a.context || a.option || a.rec) return refuse('impact 只收 --o、--kr、--change', 2)
-  return e.reply(await registration(e.team, e.id, a.o, a.kr ?? [], a.change))
-}
-
-async function krResultsBeforeTheMerge(e: Event): Promise<number> {
-  const { a } = e
-  if (a.body || a.context || a.option || a.rec || !a.kr?.length) return refuse(`result 只收 --kr "${RESULT_FORMAT}"（可重复）`, 2)
-  return e.reply(resultsOf(a.kr))
-}
-
 async function wait(e: Event): Promise<number> {
   const question = e.a.body?.trim()
   if (!question) return refuse('wait 要有一行问题', 2)
@@ -313,8 +282,6 @@ const BY_KIND: Record<Kind, (e: Event) => Promise<number | string>> = {
   decision,
   link,
   ask,
-  impact: impactShapeHereNamesAtTheBoard,
-  result: krResultsBeforeTheMerge,
   wait,
   resolve: resolveHold,
 }
@@ -339,8 +306,12 @@ export function event(argv: string[], run: Run, team: Team): Promise<number> {
       refuse(`类给了两次且不一致：位置参数 ${kindWord}，--kind ${values.kind}`, 2)
     }
     const spelled = kindWord ?? values.kind ?? (isABody ? 'note' : undefined)
+    if (ref && KINDS_NO_LONGER_KEPT.includes(spelled ?? '') && (spelled === 'impact' || values.kr)) {
+      const ticket = key(await resolve(ref))
+      return { done: `${ticket} ${NOTHING_REGISTERED}，这条没记`, json: { key: ticket, kept: false } }
+    }
     const body = await bodyFrom(bodyWord, values.body, values['body-file'])
-    const kind = ((spelled === 'result' && body !== undefined && !values.kr) || WORDS_MEANING_NOTE.includes(spelled ?? '') ? 'note' : spelled) as Kind
+    const kind = (spelled === 'result' || WORDS_MEANING_NOTE.includes(spelled ?? '') ? 'note' : spelled) as Kind
     if (!ref || extra.length || !KINDS.includes(kind)) refuse(USAGE, 2)
     if (values.kind !== undefined || values.body !== undefined) {
       pointAt(withBody(['event', ref, kind], values.body ?? bodyWord, optionWordsBut(tokens, THE_OLD_FLAGS_A_POSITIONAL_REPLACES)))
@@ -352,14 +323,14 @@ export function event(argv: string[], run: Run, team: Team): Promise<number> {
     const a: Args = { ...values, kind, body, ...(holderWaitsWithItsClaimSinceOnlyTheClaimMayHoldAClaimedTask || signedByTheSessionThatRanItSoMergeKnowsWhoItIs ? { as: profile() } : {}) }
     const why = misuse(kind, a)
     if (why) refuse(why, 2)
-    const pushLabel = kind === 'wait' || kind === 'result' ? [] : await pushLabelArgs(boardDirAsConfiguredWhenAsked(), task, kind)
+    const pushLabel = kind === 'wait' ? [] : await pushLabelArgs(boardDirAsConfiguredWhenAsked(), task, kind)
     const got = await BY_KIND[kind](eventOn(task.id, key(task), a, run, team, pushLabel))
     if (typeof got === 'number' && got) refuse(`看板没记下 ${key(task)} 的 ${kind}`, got, whatToDoWhenTheBoardRefused(task))
     return { done: `${key(task)} ${DONE_LINE[kind]}${typeof got === 'string' ? got : ''}`, json: { key: key(task), id: task.id, kind } }
   })
 }
 
-export function claimRegistering(argv: string[], claim: Run, run: Run, team: Team): Promise<number> {
+export function claimOrReady(argv: string[], claim: Run): Promise<number> {
   return orRefusal(argv, async () => {
     const parsed = parseArgs({
       args: argv,
@@ -368,15 +339,12 @@ export function claimRegistering(argv: string[], claim: Run, run: Run, team: Tea
     })
     const { o, kr, change, release, json, ready, project } = parsed.values
     if (ready) {
-      if (parsed.positionals.length || o !== undefined || kr || change || release) refuse('--ready 领指派给你的票：不带 <票>，也不跟 --o、--kr、--change、--release 一起用', 2)
+      if (parsed.positionals.length || o !== undefined || kr || change || release) refuse('--ready 领指派给你的票：不带 <票>，也不跟 --release 一起用', 2)
       return answer(argv, () => claimReady(project))
     }
     if (project !== undefined) refuse('--project 只跟 --ready 一起用', 2)
     const plain = [...parsed.positionals, ...(release ? ['--release'] : []), ...(json ? ['--json'] : [])]
-    if (o === undefined) return kr || change ? refuse('--kr 和 --change 登记 KR 影响，要跟 --o "<O 名>" 一起用', 2) : claim(plain)
-    if (release) refuse('--o 在认领时登记 KR 影响，不跟 --release 一起用', 2)
-    const task = await resolve(parsed.positionals[0] ?? '')
-    const registered = await registration(team, task.id, o, kr ?? [], change)
-    return (await claim(plain)) || run(['reply', task.id, ...(await pushLabelArgs(boardDirAsConfiguredWhenAsked(), task, 'impact')), '--', registered])
+    if (o !== undefined || kr || change) sayNothingIsRegistered()
+    return claim(plain)
   })
 }

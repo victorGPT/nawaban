@@ -15,8 +15,8 @@ disable-model-invocation: true
 ## ticket：来了一件活，或红 KR 要人干
 
 1. 要几个 PR、有先后、或要和同事分工 → 先拆，拆法给决策者看过再派。每张垂直切片，一个新会话做得完、能单独验证；预重构单独成票放最前；宽重构先并存、按目录迁、最后删旧。改同样目录的带同一个 `--lane`，先后用 `--blocked-by`。
-2. 标题写做完后人能看到什么；正文两节 `## What to build`、`## Acceptance criteria`，每条判据是命令或界面能显示的，不写步骤和设计。推动 KR 的写 O 和 KR；仓库有 `okr.toml` 时一条判据是 `claim --o … --kr …` 或 `--o 无`。
-3. `nawaban create <KEY> --project <p> --title "<标题>" --priority P0|P1|P2 --body-file <文件>`，不认领。P1 带 `--kr "<KR>"`（或 `线上可见 bug`）。挡住别的票的随被挡的票同档。
+2. 标题写做完后人能看到什么；正文两节 `## What to build`、`## Acceptance criteria`，每条判据是命令或界面能显示的，不写步骤和设计。推动 KR 的写 O 和 KR。
+3. `nawaban create <KEY> --project <p> --title "<标题>" --priority P0|P1|P2 --body-file <文件>`，不认领。推 KR 的 P1 可带 `--kr "<KR>"`（或 `线上可见 bug`），离目标远的排前。挡住别的票的随被挡的票同档。
 
 ## dispatch：派活、返工、重试、worker 窗口关了
 
@@ -41,11 +41,11 @@ disable-model-invocation: true
 
 ## land：worker 报完成，或票上出现 `merge:` 行
 
-光凭回报不合并。仓库有 `scripts/merge.sh` 就用它，没有就让 worker 跑 `nawaban merge <PR>`，照票上的 `merge:` 行改，重跑同一条。两样都不适用才 `gh pr merge --squash --match-head-commit <sha>`，之前亲自看 head 上检查全过、评审无挡，之后记 `pr:` 链接、`close --done`。worktree 和终端由 serve 自动收，要马上收跑 `nawaban retire --yes`。关了登记过 KR 的票跑一次 `nawaban okr`，硬停走 ask。
+光凭回报不合并。仓库有 `scripts/merge.sh` 就用它，没有就让 worker 跑 `nawaban merge <PR>`，照票上的 `merge:` 行改，重跑同一条。两样都不适用才 `gh pr merge --squash --match-head-commit <sha>`，之前亲自看 head 上检查全过、评审无挡，之后记 `pr:` 链接、`close --done`。worktree 和终端由 serve 自动收，要马上收跑 `nawaban retire --yes`。
 
 ## report：决策者要进展、OKR、状态
 
-只摆 `nawaban okr` 和 `nawaban status --project <p>` 打印的数，不估、不提问。四栏各项一行带 KEY，空栏不写：Progress（KR 现值/目标，没过线的在前）、Blocked（停滞）、Delegated decisions（你记过 `--kr` 的 decision）、Gates（等你）。他说「同步」→ 逐条给待决。
+每周一次，或决策者要时：只摆 `nawaban okr` 和 `nawaban status --project <p>` 打印的数，不估、不提问。四栏各项一行带 KEY，空栏不写：Progress（KR 现值/目标、比一周前，没过线的在前）、Blocked（停滞）、Delegated decisions（你记过 `--kr` 的 decision）、Gates（等你）。他说「同步」→ 逐条给待决。
 
 ## intake：提示里有 `## 网页已答` 或 `## 收件箱`
 

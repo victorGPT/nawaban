@@ -12,7 +12,7 @@ ROLE_LABEL_COMMAND_TEXT = r"\bhc\b.*\blabel\b.*\brole\b"
 GH_ISSUE_COMMENT_IN_COMMAND_POSITION = r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*gh\s+issue\s+comment\b"
 STATE_PREFIX = r"(?:^|[\s\x27\"(=])(?:#{1,6}\s*)?\**(?:认领|进展|待决|已决|决定|需要你定)\**\s*(?:[（(][^）)\n]*[）)])?\**\s*[：:]"
 GH_AS_A_WORD = r"(?:^|[^\w.-])gh\s"
-TASK_VERB_OR_MERGE = r"tasks|merge"
+TASK_VERB = r"tasks"
 ROLE_LABEL_REFUSAL = "编排者标签只能由决策者手敲 /nawaban:orchestrator 设置，或用 ! hc label <窗口> role= 摘掉。"
 COMMENT_REFUSAL = """认领、进展、待决、已决、决定由 nawaban 写，板推到 GitHub 时带机读标记。改用：
   nawaban claim <项目>-<N>
@@ -74,8 +74,8 @@ def refusal_in_process(raw, call, command):
 def guards_the_command_needs(command):
     if re.search(r"\bhc\b", command):
         yield "retire-guard.sh"
-    if re.search(TASK_VERB_OR_MERGE, command):
-        yield "board-impact-guard.sh"
+    if re.search(TASK_VERB, command):
+        yield "board-close-guard.sh"
     if re.search(GH_AS_A_WORD, command):
         yield "gh-account-guard.sh"
 

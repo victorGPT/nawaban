@@ -10,7 +10,7 @@ import type { CallerRequest } from '@vercel/board/access'
 import { local } from '@vercel/board/backend-local'
 import { inspector } from '@vercel/board/inspect'
 import { registerSchemas } from './schemas.ts'
-import { impactNames, reposReadOnEveryUseSoEditsNeedNoRestart } from './impact.ts'
+import { reposReadOnEveryUseSoEditsNeedNoRestart } from './repos.ts'
 import { currentGithubAsk, githubRepliesOf, inGithubFormat, HELD_FOR_A_GITHUB_ASK, openIssuesWithoutAnOpenTask, settleIssueTasks, type EditRoot, type KnownIssue } from './github-tasks.ts'
 import { deliverAsSignedWebhook, ghReader, githubSyncConfigToPoll, importOnlySync, pollForever, readerToken, refusingGithubWrites, webhookSecret } from './github-sync.ts'
 import { ghPoster, pushAccountOf, pushForever } from './github-push.ts'
@@ -436,7 +436,7 @@ export async function serve(dir = DIR, port = PORT) {
   const secret = syncConfig && (await webhookSecret(dir))
   if (syncConfig) globalThis.fetch = refusingGithubWrites(globalThis.fetch)
   const sync = syncConfig && secret ? { github: importOnlySync(syncConfig, await readerToken(syncConfig.reader), secret) } : undefined
-  const team = board({ backend: local({ dir }), authenticate: verifier(await token(dir)), url, middleware: [impactNames(dir)], ...(sync ? { sync } : {}) })
+  const team = board({ backend: local({ dir }), authenticate: verifier(await token(dir)), url, ...(sync ? { sync } : {}) })
   await registerSchemas(team)
   if (syncConfig && secret) {
     const reader = async () => ghReader(await readerToken(syncConfig.reader))

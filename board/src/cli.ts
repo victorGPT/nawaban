@@ -5,7 +5,7 @@ import { board } from '@vercel/board'
 import { createApp } from '@vercel/board/cli'
 import { dispatch, tell } from './dispatch.ts'
 import { askGuard } from './ask-guard.ts'
-import { claimRegistering, event } from './events.ts'
+import { claimOrReady, event } from './events.ts'
 import { pointAt, UPSTREAM_VERBS } from './hint.ts'
 import { ghAccountGuard, guard } from './guard.ts'
 import { merge } from './merge.ts'
@@ -81,7 +81,7 @@ const endingWhenTheBoardStalls = (run: Run): Run => (rest) => {
 const HOOKS: Record<string, Run> = {
   renew: endingWhenTheBoardStalls(taskVerb('renew')),
   progress: endingWhenTheBoardStalls(() => progress(async (session) => [...(await heldBy(session)), ...githubIssuesHeldBy(DIR, session)], DIR)),
-  guard: () => guard(board(), DIR),
+  guard: () => guard(),
   'gh-account': () => ghAccountGuard(DIR),
   'ask-guard': () => askGuard({ run: upstreamQuietly, team: board() }),
 }
@@ -117,8 +117,6 @@ const COMMANDS: Record<string, Command> = {
     usage: 'okr',
     about: '各 O 的 KR 读数对目标',
     flags: [
-      ['--accept <O>', '记下决策者验收这个 O，只在它这一轮全达标时'],
-      ['--resume <O>', '硬停之后开新冲刺，要先有挂在这个 O 上、已 resolve 的待决策项'],
       ['--json', '输出 JSON'],
     ],
     run: (rest) => okr(rest, board(), DIR),
@@ -131,7 +129,7 @@ const COMMANDS: Record<string, Command> = {
     flags: [
       ['--title <标题>', '必填'],
       ['--priority P0|P1|P2', '必填：P0 线上正在坏且影响大、合规安全、发版卡住；P1 线上可见的小 bug、推没达标/量不了/未测的 KR；P2 其余'],
-      ['--kr <KR>', 'P1 必填：推哪条 KR，线上可见的小 bug 写「线上可见 bug」'],
+      ['--kr <KR>', 'P1 可写：推哪条 KR，或「线上可见 bug」；离目标远的排前'],
       ['-', '正文从标准输入读'],
       ['--body-file <文件>', '正文从文件读'],
       ['--parent <票>', '挂在这张票下，项目随它'],
@@ -147,32 +145,25 @@ const COMMANDS: Record<string, Command> = {
     group: '写',
     usage: 'claim <票>',
     args: '| --ready',
-    about: '认领；--release 交还；--o --kr 登记 KR 影响；--ready 领指派的',
+    about: '认领；--release 交还；--ready 领指派的',
     flags: [
       ['--release', '交还'],
       ['--ready', '不带票：领 dispatch --to 指派给你的票，打印接着干的 brief'],
       ['--project <项目>', '和 --ready 一起：缺省是当前仓库在 repos.json 里的项目'],
-      ['--o <O>', '登记影响的 O，纯基础设施写 无'],
-      ['--kr "<KR>=toward|away|hold"', '登记的 KR 和方向，可重复'],
-      ['--change product|measure|gold', '改产品、改量法或改金标，默认 product'],
       ['--json', '输出 JSON'],
     ],
-    run: (rest) => claimRegistering(rest, taskVerb('claim'), upstreamQuietly, board()),
+    run: (rest) => claimOrReady(rest, taskVerb('claim')),
   },
   event: {
     group: '写',
     usage: 'event <票> <类>',
     args: '[正文] [参数]',
-    about: '记事件：note decision link impact result ask wait resolve',
+    about: '记事件：note decision link ask wait resolve',
     flags: [
       ['note <正文>', '进展同步：已完成：… / 下一步：… / 卡点：…'],
       ['decision <正文>', '决策记录：决定：… 背景：… 否决方案：…'],
       ['', '--by user 是决策者定的；--kr <O / KR> 是代定且挂 KR'],
       ['link <前缀:地址>', '前缀是 pr、commit、artifact、adr'],
-      ['impact', 'KR 影响声明：--o <O> --kr "<KR>=toward|away|hold"…'],
-      ['', '--change product|measure|gold，默认 product'],
-      ['', '纯基础设施写 --o 无'],
-      ['result', 'KR 结果，合并前报：--kr "<KR>=<后值> 实测|预计"…'],
       ['ask <决策事项>', '上升一件待决：--kr、--context、--option（至少两次）、--rec'],
       ['', '--option 写 方案｜代价｜单向门 或 双向门'],
       ['wait <一行问题>', '等你：要决策者答一句或动手，票挂起；持票人挂会交出认领'],
@@ -192,7 +183,6 @@ const COMMANDS: Record<string, Command> = {
       ['--done', '做完了'],
       ['--cancelled', '作废，等它的票不再等'],
       ['--reopen', '在 GitHub 上重开这个 issue（只对推到 GitHub 的 issue 票），拉回来后开一张新票'],
-      ['--kr "<KR>=<后值> 实测|预计"', '--done 时补登记过的 KR 的结果，可重复'],
       ['--json', '输出 JSON'],
     ],
     run: taskVerb('close'),
@@ -213,7 +203,7 @@ const COMMANDS: Record<string, Command> = {
     ],
     run: (rest) => dispatch(rest),
   },
-  merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票，收掉 worker', flags: [['--kr "<KR>=<后值> 实测|预计"', '带验收检查的票由检查关票，登记过的 KR 结果在这里报'], ['--json', '输出 JSON']], run: (rest) => merge(rest) },
+  merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票，收掉 worker', flags: [['--json', '输出 JSON']], run: (rest) => merge(rest) },
   retire: {
     group: '少用',
     usage: 'retire [终端]...',
