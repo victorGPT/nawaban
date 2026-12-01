@@ -5,15 +5,15 @@ import { basename, dirname, join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { board, type MessageView } from '@vercel/board'
 import { accountElseNull } from './github-account.ts'
-import { mainCheckoutRealPathOf, msOf, principalOfThisBoardToken, REDISPATCH_SUFFIX, removedWorktreeOf, stdoutOrNullOnFailure, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf, type Terminal } from './dispatch.ts'
+import { msOf, principalOfThisBoardToken, REDISPATCH_SUFFIX, removedWorktreeOf, terminalOf, ticketOfTheWorktreeNamed, workerProfileOf, type Terminal } from './dispatch.ts'
 import { all, everyReplyOf, key, live, profile, state } from './tasks.ts'
 import { answer, EXIT, Refused, type Said } from './said.ts'
 import { typedInTheBoxOf } from './input-box.ts'
 import { assigneesOf } from './github-push.ts'
 import { copyElseWhyNot, ignoredFilesNotMadeAgainElseNullUnread, named, notCopied } from './keep-files.ts'
 import { gaveUpOn, owedIn, rememberOwed, RETIRE_OFF_FILE, retiringByItselfIsOff, type Owed } from './owed.ts'
-import { boardDirAsConfiguredWhenAsked } from './server.ts'
 import { boardKeptByServe, EVENTS_THAT_END_A_CLAIM } from './views.ts'
+import { boardDirAsConfiguredWhenAsked, mainCheckoutRealPathOf, stdoutOrNullOnFailure } from './host.ts'
 
 const exec = promisify(execFile)
 const AGENT_PROGRAMS = ['claude', 'codex', 'agy']

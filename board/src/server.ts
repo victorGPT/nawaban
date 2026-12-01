@@ -21,10 +21,10 @@ import { keptReads, StillReading } from './kept.ts'
 import { noPullStates, pullStateFromGitHub, type PullStateOf } from './pulls.ts'
 import { Refused } from './said.ts'
 import { boardData, projectsData, taskDetail } from './views.ts'
-import { mainCheckoutRealPathOf, orchestratorToReportTo, stdoutOrNullOnFailure } from './dispatch.ts'
+import { DIR, mainCheckoutRealPathOf, PORT, stdoutOrNullOnFailure, urlFor } from './host.ts'
+import { orchestratorToReportTo } from './dispatch.ts'
 import { ANSWER_UNHEARD, ANSWERS_LABEL, answerToTheCurrentHold, dropInboxItem, inboxEntries, keepInboxItem, webAnswers, webAnswerText } from './page.ts'
 
-const DEFAULT_PORT = 4100
 const TOKEN_BYTES = 32
 const WEB_TOKEN = 'web-token'
 const TAILNET_HOST_FILE = 'tailnet'
@@ -60,11 +60,6 @@ type Team = ReturnType<typeof board>
 const CHANGED = 'changed'
 const VIEWS = 'views'
 const PULLS = 'pulls'
-
-export const boardDirAsConfiguredWhenAsked = () => process.env.NAWABAN_BOARD_DIR ?? join(homedir(), '.nawaban', 'board')
-export const DIR = boardDirAsConfiguredWhenAsked()
-export const PORT = Number(process.env.NAWABAN_BOARD_PORT ?? DEFAULT_PORT)
-export const urlFor = (port: number) => `http://127.0.0.1:${port}/api/board`
 
 async function linkIntoPlaceSoTwoFirstRunsAgreeOnOne(tmp: string, path: string) {
   try {

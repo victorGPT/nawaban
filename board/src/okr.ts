@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { block, BoardError, type board, type MessageView } from '@vercel/board'
 import { parse } from 'smol-toml'
+import { mainCheckoutRealPathOf } from './host.ts'
 import { OKR_FILE, projectOf } from './repos.ts'
 import { answer, Refused } from './said.ts'
 
@@ -389,11 +390,6 @@ export async function keepAs(team: Team, project: string, r: Reading, id: string
   await team.reply(oneThreadPerKr.id, { id, text })
 }
 
-export async function mainCheckout(cwd: string) {
-  const common = await git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-  return common ? realpath(join(common, '..')) : null
-}
-
 export function okr(argv: string[], team: Team, dir: string, { cwd = process.cwd(), timeout = MEASURE_READS_RESULTS_NEVER_RUNS_AN_EVAL_TIMEOUT } = {}): Promise<number> {
   return answer(argv, async () => {
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { json: { type: 'boolean' }, accept: { type: 'string' }, resume: { type: 'string' } } })
@@ -401,7 +397,7 @@ export function okr(argv: string[], team: Team, dir: string, { cwd = process.cwd
     if (values.accept !== undefined || values.resume !== undefined) process.stderr.write('（不再有验收和硬停，--accept、--resume 没记）\n')
     const top = await git(cwd, 'rev-parse', '--show-toplevel')
     if (!top) throw new Refused('okr 要在 git 仓库里跑')
-    const repo = (await mainCheckout(top))!
+    const repo = (await mainCheckoutRealPathOf(top))!
     const project = await projectOf(dir, repo)
     const { text, readings, commit } = await run(top, timeout)
     if (!values.json) process.stdout.write(text + '\n')
@@ -416,7 +412,7 @@ export function okr(argv: string[], team: Team, dir: string, { cwd = process.cwd
 }
 
 export async function okrData(team: Team, dir: string, inRepo: string) {
-  const repo = await mainCheckout(inRepo)
+  const repo = await mainCheckoutRealPathOf(inRepo)
   if (!repo) throw new Refused('json okr 要在 git 仓库里跑,或给 --repo')
   const objectives = await defs(repo)
   const project = await projectOf(dir, repo)

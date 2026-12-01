@@ -1,15 +1,13 @@
-import { execFile } from 'node:child_process'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import type { MessageView } from '@vercel/board'
 import { githubIssueOfTask } from './github-tasks.ts'
+import { boardDirAsConfiguredWhenAsked, mainCheckoutRealPathOf } from './host.ts'
 
 type PullRequest = { number: number; title: string; body: string; headRefName: string }
 
 export const OKR_FILE = 'docs/agents/okr.toml'
-const run = promisify(execFile)
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 
@@ -33,14 +31,14 @@ export async function projectOf(dir: string, top: string) {
 
 export const words = (s: string) => s.match(/'[^']*'|"(?:\\.|[^"\\])*"|\S+/g)?.map((w) => w.replace(/^(['"])(.*)\1$/s, '$2')) ?? []
 
-async function mainCheckoutOfSessionCwd(cwd: string): Promise<string | null> {
-  const common = (await run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd }).catch(() => null))?.stdout.trim()
-  return common ? resolve(common, '..') : null
+export async function projectOfThisRepository(boardDir: string, cwd = process.cwd()): Promise<string | undefined> {
+  const top = await mainCheckoutRealPathOf(cwd)
+  return top ? projectOf(boardDir, top) : undefined
 }
 
-export async function projectOfThisRepository(boardDir: string, cwd = process.cwd()): Promise<string | undefined> {
-  const top = await mainCheckoutOfSessionCwd(cwd)
-  return top ? projectOf(boardDir, top) : undefined
+export async function repositoryOfProject(project: string): Promise<string | null> {
+  const path = (await reposReadOnEveryUseSoEditsNeedNoRestart(boardDirAsConfiguredWhenAsked()))[project]
+  return path ? mainCheckoutRealPathOf(path) : null
 }
 
 const namesKeyAsWholeWord = (text: string, key: string) => new RegExp(`(?<![\\w-])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(text)

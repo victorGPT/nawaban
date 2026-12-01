@@ -3,13 +3,13 @@ import { BoardError, block, type board } from '@vercel/board'
 import { checkValue } from '@vercel/board/schemas'
 import { charsOfADecisionCard, DECISION_CARD_CHARS_AT_MOST, type DecisionCard, gapsOfADecisionCard, SCHEMAS, type SchemaId } from './schemas.ts'
 import { claimReady } from './dispatch.ts'
-import { boardDirAsConfiguredWhenAsked } from './server.ts'
 import { bodyFrom, key, live, NOTHING_REGISTERED, profile, resolve, runVerdictOf, sayNothingIsRegistered, title } from './tasks.ts'
 import { answer, orRefusal, Refused } from './said.ts'
 import { pushLabelArgs } from './github-push.ts'
 import { githubRepliesOf } from './github-tasks.ts'
 import { answerToTheCurrentHold } from './page.ts'
 import { optionWordsBut, pointAt, withBody } from './hint.ts'
+import { boardDirAsConfiguredWhenAsked } from './host.ts'
 
 type Run = (argv: string[]) => Promise<number>
 type Team = ReturnType<typeof board>

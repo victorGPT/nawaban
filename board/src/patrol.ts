@@ -4,11 +4,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { board } from '@vercel/board'
-import { liveOrchestratorInRepository, mainCheckoutRealPathOf, stdoutOrNullOnFailure, workerProfileOf } from './dispatch.ts'
+import { liveOrchestratorInRepository, workerProfileOf } from './dispatch.ts'
 import { reposReadOnEveryUseSoEditsNeedNoRestart } from './repos.ts'
 import { retiringByItselfIsOff } from './owed.ts'
 import { short } from './orchestrator.ts'
 import { boardData, tasksOf } from './views.ts'
+import { mainCheckoutRealPathOf, stdoutOrNullOnFailure } from './host.ts'
 
 const exec = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))

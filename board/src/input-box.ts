@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { stdoutOrNullOnFailure } from './dispatch.ts'
+import { stdoutOrNullOnFailure } from './host.ts'
 
 const PROMPT_LINE = /^[\s│]*[❯›](?:\s(.*))?$/
 const RULE_LINE = /^\s*[─━╌]{3,}/
