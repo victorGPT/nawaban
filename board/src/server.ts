@@ -21,8 +21,8 @@ import { keptReads, StillReading } from './kept.ts'
 import { noPullStates, pullStateFromGitHub, type PullStateOf } from './pulls.ts'
 import { Refused } from './said.ts'
 import { boardData, projectsData, taskDetail } from './views.ts'
-import { DIR, mainCheckoutRealPathOf, PORT, stdoutOrNullOnFailure, urlFor } from './host.ts'
-import { orchestratorToReportTo } from './dispatch.ts'
+import { DIR, mainCheckoutRealPathOf, PORT, urlFor } from './host.ts'
+import { orchestratorToReportTo, sentTo } from './terminals.ts'
 import { ANSWER_UNHEARD, ANSWERS_LABEL, answerToTheCurrentHold, dropInboxItem, inboxEntries, keepInboxItem, webAnswers, webAnswerText } from './page.ts'
 
 const TOKEN_BYTES = 32
@@ -276,7 +276,7 @@ async function wokenOrchestratorElseNullSoTheWriteStillAnswers(team: Team, dir: 
   try {
     const repo = (await reposReadOnEveryUseSoEditsNeedNoRestart(dir))[project]
     const orch = await orchestratorToReportTo(repo ? await mainCheckoutRealPathOf(repo) : null, task, (id) => team.thread(id))
-    return orch && (await stdoutOrNullOnFailure('hc', ['send', orch, line])) !== null ? orch : null
+    return orch && (await sentTo(orch, line)) ? orch : null
   } catch {
     return null
   }

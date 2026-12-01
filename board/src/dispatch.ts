@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
-import { readFile, realpath, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,7 +13,8 @@ import { projectOfThisRepository, repositoryOfProject } from './repos.ts'
 import { SCHEMAS } from './schemas.ts'
 import { boardDirAsConfiguredWhenAsked, mainCheckoutRealPathOf, PROBE_TIMEOUT_MS, stdoutOrNullOnFailure } from './host.ts'
 import { byTier } from './priority.ts'
-import { all, everyReplyOf, key, labelTerminalThePanelReadsWhileClaimed, live, profile, resolve, row, sessionProfile, state, tiersAcrossEveryProjectSoATicketBlockingAnotherProjectsRisesToo } from './tasks.ts'
+import { lastDispatchOf, lastDispatchReplyOf, orchestratorFor, orchestratorToReportTo, sentTo, SITTING_AT_THE_PROMPT, terminalOf, terminalsThatMayBeWorkers, workerProfileOf, type Dispatched, type Terminal } from './terminals.ts'
+import { all, everyReplyOf, key, labelTerminalThePanelReadsWhileClaimed, live, profile, resolve, row, state, tiersAcrossEveryProjectSoATicketBlockingAnotherProjectsRisesToo } from './tasks.ts'
 import { answer, EXIT, Refused, type Said } from './said.ts'
 
 const exec = promisify(execFile)
@@ -51,14 +52,12 @@ const sessionNameOf = (argv: string[] = []) => {
   return at < 0 ? null : (argv[at + 1] ?? null)
 }
 
-const PROFILE_PREFIX_OF_AGENT = { claude: 'cc', codex: 'cx', agy: 'agy' } as const
 const CLAIM_LEASE = '1h'
 const LANE_NOTE = /^\s*lane:\s*(\S.*?)\s*$/
 const BRIEF_NOTE = '派发 brief：'
 const NEXT_BRIEF = '照票正文和票上最新的决定'
 const ACCEPTED_BY_THE_BODY = '照票正文的完成标准逐条贴证据；做不到的写天花板和原因'
 export const NEXT_ACCEPT = '照票上 Acceptance criteria；开 PR 不合并'
-const WAITING_FOR_INPUT = ['done', 'idle']
 type Agent = keyof typeof WORKER_ARGV
 const isAgent = (name: string): name is Agent => Object.hasOwn(WORKER_ARGV, name)
 const USAGE = `用法：nawaban dispatch <票 | --name <worker> --brief "<目标、范围>" --accept "<怎样算做完>"> [--brief "<票正文之外的>"] [--check '<验收命令>']... [--agent ${Object.keys(WORKER_ARGV).join('|')}] [--model <m>] [--to <终端>]`
@@ -67,90 +66,10 @@ const USAGE_NEXT = 'nawaban dispatch --help 看每个参数'
 type Args = { ref: string | undefined; name: string | undefined; brief: string; accept: string; checks: string[]; agent: Agent; model: string | undefined; to: string | undefined }
 type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null; body: string; before: Before | null }
 type Worktree = { path: string; branch: string; branchIsNew: boolean }
-export type Terminal = { address: string; name?: string; state?: string; status?: { state?: string }; status_ms?: number; cwd?: string; foreground?: { cwd?: string; pid?: number }; argv?: string[]; labels?: Record<string, string> }
-
-export async function terminalOf(address: string): Promise<Terminal | null> {
-  const got = await stdoutOrNullOnFailure('hc', ['get', address, '--json'])
-  try {
-    return got === null ? null : { address, ...JSON.parse(got) }
-  } catch {
-    return null
-  }
-}
-
-const roleLabelOf = async (terminal: string) => (await terminalOf(terminal))?.labels?.role
-
-async function thisTerminalIfOrchestrator(): Promise<string | null> {
-  const me = process.env.HC_TERMINAL_ID
-  return me && (await roleLabelOf(me)) === 'orchestrator' ? me : null
-}
-
-async function liveTerminals(): Promise<Terminal[]> {
-  try {
-    const listed: Terminal[] = JSON.parse((await stdoutOrNullOnFailure('hc', ['ls', '--json'])) ?? '').terminals ?? []
-    return listed.filter((t) => t.state === 'live')
-  } catch {
-    return []
-  }
-}
-
-export async function liveTerminalsInRepository(root: string): Promise<Terminal[]> {
-  const inRepository: Terminal[] = []
-  for (const t of await liveTerminals()) {
-    if (t.cwd && (await mainCheckoutRealPathOf(t.cwd)) === root) inRepository.push(t)
-  }
-  return inRepository
-}
-
-export async function liveOrchestratorInRepository(root: string): Promise<string | null> {
-  for (const t of await liveTerminals()) {
-    const full = await terminalOf(t.address)
-    const whereTheAgentRunsNotWhereTheShellStarted = full?.foreground?.cwd ?? t.cwd
-    if (full?.labels?.role === 'orchestrator' && whereTheAgentRunsNotWhereTheShellStarted && (await mainCheckoutRealPathOf(whereTheAgentRunsNotWhereTheShellStarted)) === root) return t.address
-  }
-  return null
-}
-
-export async function orchestratorFor(root: string): Promise<string | null> {
-  return (await thisTerminalIfOrchestrator()) ?? (await liveOrchestratorInRepository(root))
-}
-
-type Dispatched = { worker: string; terminal: string; accept: string; orchestrator?: string }
 const CHECKS_NOTE = '验收检查：'
 export const checksOf = (replies: MessageView[]): string[] => {
   const latest = replies.map((r) => r.text).findLast((t) => t.startsWith(CHECKS_NOTE))
   return latest ? JSON.parse(latest.slice(CHECKS_NOTE.length)) : []
-}
-
-const dispatchRepliesOf = (replies: MessageView[]) =>
-  replies.flatMap((reply) => reply.blocks.filter((b) => b.schema === 'nawaban-dispatch').map((b) => ({ reply, dispatched: b.data as Dispatched })))
-
-export const everyTerminalDispatchedOn = (replies: MessageView[]) => [...new Set(dispatchRepliesOf(replies).map((d) => d.dispatched.terminal))]
-
-export const lastDispatchReplyOf = (replies: MessageView[]) => dispatchRepliesOf(replies).at(-1) ?? null
-
-export const lastDispatchOf = (replies: MessageView[]) => lastDispatchReplyOf(replies)?.dispatched
-
-async function stillLiveOrchestrator(address: string): Promise<boolean> {
-  const t = await terminalOf(address)
-  return t?.state === 'live' && t.labels?.role === 'orchestrator'
-}
-
-export async function orchestratorToReportTo(root: string | null, task: MessageView | null, threadOf = (id: string) => board().thread(id)): Promise<string | null> {
-  const recorded = task ? lastDispatchOf((await threadOf(task.id)).replies)?.orchestrator : undefined
-  if (recorded && (await stillLiveOrchestrator(recorded))) return recorded
-  return root ? liveOrchestratorInRepository(root) : null
-}
-
-export type TerminalThatMayBeAWorker = Terminal & { inAWorktree: boolean }
-
-export async function terminalsThatMayBeWorkers(root: string): Promise<TerminalThatMayBeAWorker[]> {
-  const found: TerminalThatMayBeAWorker[] = []
-  for (const t of await liveTerminalsInRepository(root)) {
-    const full = await terminalOf(t.address)
-    if (full?.labels?.role !== 'orchestrator') found.push({ ...t, ...full, inAWorktree: (await realpath(t.cwd!)) !== root })
-  }
-  return found
 }
 
 function parseDispatchArgs(argv: string[]): Args {
@@ -612,12 +531,6 @@ async function startWorkerElseRemoveWorktree(c: Checked, a: Args, wt: Worktree, 
   }
 }
 
-export const workerProfileOf = (t: Terminal) => {
-  const agent = t.labels?.['revive.agent']
-  const session = t.labels?.['revive.session']
-  return agent && session && isAgent(agent) ? sessionProfile(PROFILE_PREFIX_OF_AGENT[agent], session) : null
-}
-
 async function assignToRunningWorker(task: MessageView, worker: Terminal): Promise<string> {
   const as = workerProfileOf(worker)
   if (!as) throw new Refused(`hc ${worker.address} 没有 revive.agent 和 revive.session 标签，认不出它用哪个身份领票`, 1, '去掉 --to，新开 worker')
@@ -631,11 +544,11 @@ async function assignToRunningWorker(task: MessageView, worker: Terminal): Promi
 
 const claimableNowByAnIdleWorkerHoldingNothing = async (task: MessageView, worker: Terminal, as: string) =>
   state(task) === 'ready' &&
-  WAITING_FOR_INPUT.includes(worker.status?.state ?? '') &&
+  SITTING_AT_THE_PROMPT.includes(worker.status?.state ?? '') &&
   !(await all({ channel: task.channel, state: 'open' })).some((t) => live(t)?.actor?.endsWith(`+${as}`))
 
-const wakeToClaim = async (worker: Terminal, who: string) =>
-  (await stdoutOrNullOnFailure('hc', ['send', worker.address, `${who} 指派给你了：跑 nawaban claim --ready 领它，照打印的 brief 在这个 worktree 切新分支接着做`])) !== null
+const wakeToClaim = (worker: Terminal, who: string) =>
+  sentTo(worker.address, `${who} 指派给你了：跑 nawaban claim --ready 领它，照打印的 brief 在这个 worktree 切新分支接着做`)
 
 async function recordDispatchAndChecksAsThisWindow(c: Checked, a: Args, address: string, worker = c.name) {
   const model = a.model ?? (a.agent === 'claude' ? CLAUDE_MODEL_WHEN_NONE_IS_NAMED : undefined)
@@ -710,7 +623,7 @@ export async function tell(argv: string[]): Promise<number> {
     const task = await resolve(ref)
     const key = task.labels.key ?? ref
     const orch = await orchestratorToReportTo(await mainCheckoutRealPathOf(process.cwd()), task)
-    const sent = orch !== null && (await stdoutOrNullOnFailure('hc', ['send', orch, `回报：${key} ${line}`])) !== null
+    const sent = orch !== null && (await sentTo(orch, `回报：${key} ${line}`))
     if (sent) {
       process.stdout.write(`回报已发给 ${orch}\n`)
       return 0

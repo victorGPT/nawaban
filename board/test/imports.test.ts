@@ -21,3 +21,8 @@ it('has no module that imports itself back through others', () => {
   expect(imports.get('server.ts')).toContain('schemas.ts')
   for (const file of imports.keys()) expect(cycleFrom(file, [])).toBeNull()
 })
+
+it('asks the terminal program which terminals there are in one file only', () => {
+  const asksWhich = readdirSync(SRC).filter((f) => /'hc', \['(?:ls|get)'|hcJson/.test(readFileSync(new URL(f, SRC), 'utf8')))
+  expect(asksWhich).toEqual(['terminals.ts'])
+})
