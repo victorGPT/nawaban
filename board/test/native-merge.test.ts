@@ -254,7 +254,7 @@ it('runs the checks the dispatch recorded at the head before merging, refusing o
   expect(refused.code).toBe(1)
   expect(merged(refused.gh)).toBe(false)
   expect(await lastNote(t.id)).toContain('merge: 拒合 — 验收检查没过：test -f landed')
-  await team.as('cc-orch0000').reply(t.id, '验收检查：["test -f board/src/x.ts"]')
+  await team.as('cc-orch0000').reply(t.id, `验收检查：${JSON.stringify(['test -f board/src/x.ts', `node -e 'process.stdout.write("x".repeat(2 * 1024 * 1024))'`])}`)
   expect((await mergeNatively(t)).code).toBe(0)
   expect(await stateOf(t.id)).toBe('completed')
 })

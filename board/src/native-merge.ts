@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -280,6 +280,17 @@ async function upstreamVersionMovesElseNull(plugin: string, incoming: string[]):
   return diff === null || UPSTREAM_VERSION_MOVED.test(diff) ? '@vercel/board 升版本' : null
 }
 
+const tailOfAFailedCheckElseNull = (check: string, cwd: string | undefined) =>
+  new Promise<string | null>((done) => {
+    const child = spawn('sh', ['-c', check], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    let tail = ''
+    const keepTheTail = (chunk: Buffer) => void (tail = (tail + chunk).slice(-CHECK_OUTPUT_TAIL_CHARS))
+    child.stdout.on('data', keepTheTail)
+    child.stderr.on('data', keepTheTail)
+    child.on('close', (code) => done(code === 0 ? null : tail.trim() || `退出码 ${code}`))
+    child.on('error', (error) => done(error.message))
+  })
+
 async function checksPassedElseWhyNot(pr: PullRequest, task: MessageView): Promise<string | null> {
   const checks = checksOf(await everyReplyOf(task.id))
   if (!checks.length) return null
@@ -287,10 +298,7 @@ async function checksPassedElseWhyNot(pr: PullRequest, task: MessageView): Promi
   if (off) return off
   const top = (await stdoutOrNullOnFailure('git', ['rev-parse', '--show-toplevel']))?.trim()
   for (const check of checks) {
-    const failed = await exec('sh', ['-c', check], { cwd: top }).then(
-      () => null,
-      (error: { stdout?: string; stderr?: string; message: string }) => `${error.stdout ?? ''}${error.stderr || error.message}`.trim().slice(-CHECK_OUTPUT_TAIL_CHARS),
-    )
+    const failed = await tailOfAFailedCheckElseNull(check, top)
     if (failed !== null) return `验收检查没过：${check}\n${failed}`
   }
   return null
