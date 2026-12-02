@@ -10,7 +10,7 @@ import { quietly, said } from './native.ts'
 import { repositoryOfProject } from './repos.ts'
 import { answer, Refused, upstreamAnswer } from './said.ts'
 import { orchestratorFor } from './terminals.ts'
-import { key, profile, resolve, sessionProfile } from './tasks.ts'
+import { key, live, profile, resolve, sessionProfile } from './tasks.ts'
 
 const PROJECTS_ON_THE_NATIVE_DISPATCH = ['nawaban']
 const CLOSED_STATES = ['completed', 'canceled', 'failed']
@@ -97,6 +97,8 @@ export function dispatchNatively(argv: string[]): Promise<number> {
     const task = await resolve(ref)
     if (!PROJECTS_ON_THE_NATIVE_DISPATCH.includes(task.channel)) throw new Refused(`--native 先只派 ${PROJECTS_ON_THE_NATIVE_DISPATCH.join('、')} 的票，${ref} 在 ${task.channel}`, 1, '去掉 --native')
     if (CLOSED_STATES.includes(task.task?.state ?? '')) throw new Refused(`${ref} 已经是 ${task.task?.state}，不开着`)
+    const held = live(task)?.actor.split('+').at(-1)
+    if (held) throw new Refused(`${ref} 还由 ${held} 持着，新 worker 领不到`, 1, `让它停手后交还：vb tasks release ${task.id} --as ${held}，再派`)
     if (!saysWhatCountsAsDone(task.text.split('\n').slice(1).join('\n'))) throw new Refused(`${ref} 的正文没有完成标准`, 1, '在票正文加一节「## Acceptance criteria」（或 验收、完成标准），逐条写怎样算做完')
     const root = await repositoryOfProject(task.channel)
     if (!root) throw new Refused(`项目 ${task.channel} 在 repos.json 里没登记 git 仓库`)

@@ -120,6 +120,15 @@ it('lets a worker that claims the moment it starts take a ticket still kept for 
   expect(r.claim).toMatch(/claimed\n$/)
 })
 
+it('refuses a ticket someone still holds, saying how to hand it back, and starts nothing', async () => {
+  const id = await newTask('N-HELD')
+  await vbAs('cc-old00000', 'tasks', 'claim', id, '--lease', '1h')
+  const r = await dispatchFromTheOrchestrator(['N-HELD', '--native'])
+  expect([r.code, r.stderr]).toEqual([1, `✗ N-HELD 还由 cc-old00000 持着，新 worker 领不到\n  让它停手后交还：vb tasks release ${id} --as cc-old00000，再派\n`])
+  expect(r.hc).not.toMatch(/^run/m)
+  expect(existsSync(join(tmp, 'repo-n-held'))).toBe(false)
+})
+
 it('removes the worktree and its new branch and gives the ticket back to whom it was kept for when hc run fails', async () => {
   const id = await newTask('N-FAIL')
   await vb({}, 'tasks', 'assign', id, 'cc-old00000')
