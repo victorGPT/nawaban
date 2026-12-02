@@ -43,7 +43,11 @@ else if (verb === 'get') {
 }
 else if (verb === 'read') console.log(read(address).screen)
 else if (verb === 'attach') process.stdout.write(read(process.argv[4]).paint ?? '')
-else if (verb === 'kill') fs.writeFileSync(fileOf(address), JSON.stringify({ ...read(address), state: 'finished' }))
+else if (verb === 'kill') {
+  const t = read(address)
+  if (process.env.HC_KILL_WRITES) fs.writeFileSync(path.join(t.cwd, process.env.HC_KILL_WRITES), 'x')
+  fs.writeFileSync(fileOf(address), JSON.stringify({ ...t, state: 'finished' }))
+}
 `
 const GH_STAND_IN_ANSWERING_MERGED_PULL_REQUESTS_FROM_FILES = '#!/bin/sh\n[ "$1 $2 $3" = "pr list --head" ] || exit 0\nf="$GH_MERGED/$(echo "$4" | tr / _)"\n[ -f "$f" ] && cat "$f" || echo "[]"\n'
 const LSOF_STAND_IN = '#!/bin/sh\nprintf "p1\\nfcwd\\nn/\\n"\n[ -z "$LSOF_INSIDE" ] || printf "p4242\\nfcwd\\nn%s/sub\\n" "$LSOF_INSIDE"\n'
@@ -181,7 +185,8 @@ const KEPT: Kept[] = [
   { check: 'the terminal running retire', arrange: async (w) => ({ HC_TERMINAL_ID: w.address }), reason: '是跑这条命令的终端' },
   { check: 'orchestrator', arrange: async () => {}, window: { labels: { role: 'orchestrator' } }, reason: '是编排者' },
   { check: 'not dispatched here', arrange: async () => {}, by: () => team, reason: '没有本机派它的记录' },
-  { check: 'process inside', arrange: async (w) => ({ LSOF_INSIDE: w.worktree }), reason: '里面有进程在跑：pid 4242，下一轮再删', windowClosed: true },
+  { check: 'process inside', arrange: async (w) => ({ LSOF_INSIDE: w.worktree }), reason: '窗口关了，worktree 留着：里面有进程在跑：pid 4242', windowClosed: true },
+  { check: 'ignored file written as the window closed', arrange: async () => ({ HC_KILL_WRITES: '.env' }), reason: '窗口关了，worktree 留着：有被忽略、说不准还要不要的文件 1 个：.env', windowClosed: true },
 ]
 
 it.each(KEPT)('keeps the worktree and says why on the ticket: $check', async ({ check, arrange, window, by, reason, windowClosed }) => {

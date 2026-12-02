@@ -153,7 +153,8 @@ async function processInsideElseNull(path: string): Promise<string | null> {
 }
 
 async function retiredElseWhyNot(w: Worktree, task: MessageView, pr: MergedPullRequest, round: Round, said: string[]): Promise<string | null> {
-  const kept = (await workNotInThePullRequestElseNull(w, pr)) ?? (await ignoredFilesElseNull(w, task))
+  const leftBehind = async () => (await workNotInThePullRequestElseNull(w, pr)) ?? (await ignoredFilesElseNull(w, task))
+  const kept = await leftBehind()
   if (kept) return kept
   const windows = await liveWindowsElseNull()
   if (!windows) return 'hc ls 读不到'
@@ -170,8 +171,8 @@ async function retiredElseWhyNot(w: Worktree, task: MessageView, pr: MergedPullR
     if (open) return open
     said.push(`关了 ${window.address}`)
   }
-  const running = await processInsideElseNull(w.path)
-  if (running) return `${running}，下一轮再删`
+  const left = (await leftBehind()) ?? (await processInsideElseNull(w.path))
+  if (left) return `窗口关了，worktree 留着：${left}`
   const unremoved = await exec('git', ['-C', w.root, 'worktree', 'remove', w.path], { timeout: ONE_COMMAND_AT_MOST_MS }).then(() => null, (error) => String(error.stderr || error.message).trim())
   if (unremoved && existsSync(w.path)) return `git worktree remove 没删成：${unremoved}`
   said.push(`删了 ${w.path}`)
