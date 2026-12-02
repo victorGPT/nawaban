@@ -19,7 +19,7 @@ description: "nawaban 看板就是 issue tracker。发 spec 和票、找可开�
 
 - **不知道该干哪张** → `vb tasks <项目>` 看开着的，加 `--state ready` 看可开工的。认领不查依赖，你自己查。`vb read <id>` 看一张票的全部事件。
 - **发 spec 或拆票** → `vb tasks create <项目> - --label key=<KEY> --label priority=P0|P1|P2 --idempotency-key <KEY> < <文件>`，文件首行是标题，空一行接正文；P1 加 `--label priority-kr=<KR>`。spec 票的正文就是整份 spec，之后不改。子票加 `--label parent=<KEY>`、`--label lane=<泳道>`、`--needs <id>`，先建被依赖的票。正文两节：`## What to build`、`## Acceptance criteria`。
-- **开工** → `vb tasks claim <id> --as <身份> --lease 1h`，再 `vb label <id> terminal=<hc 终端>`。交还 `vb tasks release <id> --as <身份>`。
+- **开工** → `vb tasks claim <id> --as <身份> --lease 1h`，再 `vb label <id> terminal=<hc 终端>`。报 `task_assigned` 而票指派给的正是 `<身份>`（GitHub 导入的票常见）：先 `vb tasks assign <id> --pool`，马上再认领。交还 `vb tasks release <id> --as <身份>`。
 - **停手、做了选择、开了 PR** → 记 `note`、`decision`、`link` 事件，格式见 [events.md](events.md)。交还前先记 `note`。
 - **要人答或要人动手** → 只有决策者能定的记 `ask` 卡，编排者走 [ask](../orchestrator/SKILL.md#ask只有决策者能定)。要事实或要人做事，先在对话里问，再记 `wait`；答了用自己的话记 `resolve`。写法见 [events.md](events.md)。
 - **PR 开了** → 仓库 `origin/main` 上有 `scripts/merge.sh` 的，跑 `scripts/merge.sh <PR>`，`nawaban merge` 会拒合，合完照下一条收尾。没有的，持票的 worker 在自己 worktree 跑 `nawaban merge <PR>`，它合并、关票，worker 由巡检收。退出 3 是检查还在跑，过会儿重跑；拒合的理由记在票上，改完重跑。改了 `.md` 以外文件的 PR 要一条点名 head commit（≥7 位）的 `<reviewer> review：无挡…` 或 `<模型>（effort）评审结论：无挡…` 评论，之后再 push 要重审。云端 Codex 的 state 说有没解决的发现时，它每条下面都要有一条 `不挡：<理由>` 回复。nawaban 自己的票，PR 改到用户能看到的（`web/`、`herdr/`、`install.sh`，`.md` 和测试除外），还要没领过、没被派过这张票的另一个会话真跑一遍，由它记 `note`：首行 `真跑：PASS|PASS+NOTES|FAIL <head sha>`，下面 `改前：`、`改后：` 各一行证据。换 head 重跑。
