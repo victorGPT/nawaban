@@ -259,6 +259,16 @@ it('runs the checks the dispatch recorded at the head before merging, refusing o
   expect(await stateOf(t.id)).toBe('completed')
 })
 
+it('merges nothing when another session took the ticket while the checks ran', async () => {
+  const t = await workerHoldingItsTicket('N-TAKEN')
+  const vb = `node ${CLI} board tasks`
+  await team.as('cc-orch0000').reply(t.id, `验收检查：${JSON.stringify([`${vb} release ${t.id} --as cc-aaaa1111 && ${vb} claim ${t.id} --as cc-beef1111 --lease 1h`])}`)
+  const r = await mergeNatively(t)
+  expect(r.code).toBe(1)
+  expect(merged(r.gh)).toBe(false)
+  expect(await lastNote(t.id)).toContain('merge: 拒合 — 验收检查跑完时 N-TAKEN 不在 cc-aaaa1111 手里')
+})
+
 it('waits with exit 3 and no note while a check still runs', async () => {
   const t = await workerHoldingItsTicket('N-WAIT')
   await writePr(t, { statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS', conclusion: '' }] })
@@ -311,6 +321,9 @@ it('rehearses with --dry-run: names the own merge script or the merge it would d
   const t = await workerHoldingItsTicket('N-DRY')
   const would = await mergeNatively(t, {}, ['--dry-run'])
   expect([would.code, would.stdout]).toEqual([0, `✓ 演练：闸都过了，会 gh pr merge 5 --squash --match-head-commit ${t.head}，再 vb tasks complete ${t.id} "PR #5"\n`])
+  await team.as('cc-orch0000').reply(t.id, '验收检查：["false"]')
+  const unrun = await mergeNatively(t, {}, ['--dry-run'])
+  expect(unrun.stdout).toContain('✓ 演练：闸都过了，验收检查 1 条演练不跑，会 gh pr merge 5')
   await upstreamWrites('own merge script for the rehearsal', { 'scripts/merge.sh': 'exit 1\n' })
   try {
     const own = await mergeNatively(t, {}, ['--dry-run'])
@@ -320,6 +333,6 @@ it('rehearses with --dry-run: names the own merge script or the merge it would d
     await upstreamDrops('scripts/merge.sh')
   }
   expect(merged(would.gh)).toBe(false)
-  expect((await thread(t.id)).replies).toHaveLength(0)
+  expect((await thread(t.id)).replies.map((r) => r.text)).toEqual(['验收检查：["false"]'])
   expect(await stateOf(t.id)).toBe('claimed')
 })

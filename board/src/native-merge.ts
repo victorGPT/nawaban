@@ -324,7 +324,9 @@ async function rehearsed(pr: PullRequest, task: MessageView): Promise<Said> {
   const refused = merged(pr) ? null : await gatesHeld(pr, task, async (t) => t)
   if (refused?.kind === 'waiting') throw new Refused(`演练：PR #${pr.number} 还在等：${refused.on}`, EXIT.waiting)
   if (refused?.kind === 'refused') throw new Refused(`演练：拒合 PR #${pr.number}：${refused.why}`, EXIT.refused, refused.next)
-  const would = merged(pr) ? `PR #${pr.number} 已合，会补关：${close}` : `闸都过了，会 gh pr merge ${pr.number} --squash --match-head-commit ${pr.headRefOid}，再 ${close}`
+  const checks = checksOf(await everyReplyOf(task.id)).length
+  const unrun = checks ? `，验收检查 ${checks} 条演练不跑` : ''
+  const would = merged(pr) ? `PR #${pr.number} 已合，会补关：${close}` : `闸都过了${unrun}，会 gh pr merge ${pr.number} --squash --match-head-commit ${pr.headRefOid}，再 ${close}`
   return { done: `演练：${would}`, json: { pr: pr.number, ticket: key(task), dryRun: true } }
 }
 
@@ -332,8 +334,12 @@ async function outcomeOf(pr: PullRequest, task: MessageView, root: string): Prom
   if (!merged(pr)) {
     const refused = await gatesHeld(pr, task, reclaimedIfItLapsedInMyHands)
     if (refused) return refused
-    const failed = (await checksPassedElseWhyNot(pr, task)) ?? (await mergeElseWhyNot(pr))
+    const failed = await checksPassedElseWhyNot(pr, task)
     if (failed) return { kind: 'refused', why: failed }
+    const lostWhileTheChecksRan = heldByThisSession(await reclaimedIfItLapsedInMyHands(await resolve(task.id)))
+    if (lostWhileTheChecksRan) return { kind: 'refused', why: `验收检查跑完时 ${lostWhileTheChecksRan}` }
+    const unmerged = await mergeElseWhyNot(pr)
+    if (unmerged) return { kind: 'refused', why: unmerged }
   }
   const did = [`PR #${pr.number} 已合`]
   const unclosed = await closedWithItsLinkElseWhyNot(task, pr)
