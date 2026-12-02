@@ -164,7 +164,7 @@
   - 切真库前先跑 `nawaban backup`。
   - 同一个库里有 roubao 的 486 个线程。换板进程和改动词会同时影响 roubao 的 worker，迁移第 2 步的别名期就是为它留的，roubao 自己的 `scripts/merge.sh` 不动。
 - 怎么迁：
-  1. 等 0.57.0 的升级 PR 合入。
+  1. 0.57.0 的升级已合（#275）。
   2. 技能文档改成教原生动词。`nawaban create/show/list/claim/event/close` 改成打印等价的 `vb` 命令再执行，跑一周后删。
   3. 新的 `dispatch`、`merge`、`sweep` 先在 nawaban 自己的仓库用，和旧的并行。
   4. 网页、面板、收件箱先留（第 7 节）。和 inspector 并行一周后看用量，要砍再另开票。钩子加一周触发计数再定。
@@ -336,7 +336,7 @@
 
 「O、KR、目标、量法只有决策者能改」不受这个设计影响。
 
-不删功能的两步里，CI 拆分已由 NAWABAN-CI-SHARD（PR #277）在做，不在这份设计的拆票里重复。
+不删功能的两步里，CI 拆分已由 NAWABAN-CI-SHARD（PR #277）合入，不在这份设计的拆票里重复。
 
 实施拆成 NAWABAN-NEXT-01 起的子票，挂在 NAWABAN-NEXT 下。动真库之前有一张票专门在拷贝上验 `claim`、`close`、`merge`、`okr`、`dispatch` 的回退。
 
