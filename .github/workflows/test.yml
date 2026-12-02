@@ -20,6 +20,9 @@ jobs:
       - run: uv run --no-project --python 3.12 --with pytest python -m pytest -q tests
   board:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     defaults:
       run:
         working-directory: board
@@ -32,7 +35,7 @@ jobs:
         with:
           node-version: '24'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: pnpm check --shard=${{ matrix.shard }}/5
   web:
     runs-on: ubuntu-latest
     defaults:
