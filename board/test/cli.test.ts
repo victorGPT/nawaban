@@ -153,7 +153,7 @@ it('prints every event of a ticket under show, oldest first, and takes the old -
 it('turns an inbox item into a ticket in its project and marks it done, once', EVERY_STEP_STARTS_A_NODE, async () => {
   const item = await team.post(inboxChannel('p-inbox'), { text: inboxItemText('面板加夜间模式'), labels: INBOX_OPEN })
   const made = await succeeds('create', 'IN-1', '--priority', 'P2', '--title', '夜间模式', '--inbox', item.id)
-  expect(made.err).toContain(`vb label ${item.id} inbox=done task=IN-1\n`)
+  expect(made.err).toContain(`vb label ${item.id} inbox=done task=IN-1 --if inbox=open\n`)
   const { message } = JSON.parse((await succeeds('show', 'IN-1', '--json')).out) as { message: { channel: string; text: string } }
   expect(message.channel).toBe('p-inbox')
   expect(message.text).toContain('面板加夜间模式')

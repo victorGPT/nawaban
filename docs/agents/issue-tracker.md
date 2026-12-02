@@ -26,7 +26,7 @@ These `nawaban` verbs still run for now: each prints the `vb` lines it runs, the
 | `list [--project <p>] [--parent <KEY>] [--frontier]` | `vb tasks [<p>] --state open\|ready [--label parent=<KEY>] --limit 500` |
 | `show <KEY>` | `vb read <id> --limit 500` |
 | `create <KEY> --title <t> --priority <P> [body]` | `vb tasks create <p> --label key=<KEY> --label priority=<P> [--label priority-kr=<KR>] [--label parent=<KEY>] [--label lane=<lane>] [--needs <id>]… --idempotency-key <KEY> -- '<t>\n\n<body>'` |
-| `create … --inbox <item>` | the same, then `vb label <item> inbox=done task=<KEY>` |
+| `create … --inbox <item>` | the same, then `vb label <item> inbox=done task=<KEY> --if inbox=open` |
 | `block <KEY> <BY>` | `vb tasks needs <id> <its needs>… <id of BY>` |
 | `claim <KEY>` | `vb tasks claim <id> --as <profile> --lease 1h`, `vb label <id> terminal=<hc terminal>`; *push*: `vb reply <id> --label github-push=claim -- '<profile>'` |
 | `claim <KEY> --release` | `vb tasks release <id> --as <profile>`, `vb label <id> --unset terminal --unset progress --unset progress.at`; *push*: `vb reply <id> --label github-push=release -- '<profile>'` |

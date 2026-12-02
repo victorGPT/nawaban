@@ -49,7 +49,7 @@ disable-model-invocation: true
 
 ## intake：提示里有 `## 网页已答` 或 `## 收件箱`
 
-这一轮先逐条处理。网页已答：答得上问题就 `resolve`，对不上走 ask 重问。收件箱：是活就建票，办完 `vb label <id> inbox=done task=<KEY>`；是命令就照做，办完 `vb label <id> inbox=done`。
+这一轮先逐条处理。网页已答：答得上问题就 `resolve`，对不上走 ask 重问。收件箱：是活就建票，办完 `vb label <id> inbox=done task=<KEY> --if inbox=open`；是命令就照做，办完 `vb label <id> inbox=done --if inbox=open`。别人先办了它就拒，不改。
 
 ## o-check：提出、改或起草 O
 

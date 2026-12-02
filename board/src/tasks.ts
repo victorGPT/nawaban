@@ -143,7 +143,7 @@ const create: Alias = async (argv) => {
   const text = body ? `${values.title}\n\n${body}` : values.title
   await shown(!!values.json)(['tasks', 'create', project, ...asLabels(labels), ...needs.flatMap((id) => ['--needs', id]), '--idempotency-key', ticket, '--', text])
   if (!item) return
-  said(['label', item.id, ...asLabels({ ...INBOX_DONE, task: ticket }).filter((word) => word !== '--label')])
+  said(['label', item.id, ...asLabels({ ...INBOX_DONE, task: ticket }).filter((word) => word !== '--label'), '--if', 'inbox=open'])
   await markInboxItemTurnedInto(team, item.id, ticket)
 }
 
