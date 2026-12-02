@@ -11,7 +11,7 @@ export const INBOX_DONE = { inbox: 'done' } as const
 
 const THREADS_PAGE = 50
 const HOLDS_THE_DECISION_MAKER_ANSWERS = new Set(['needs_input', 'awaiting_approval'])
-const NOTE_THAT_RAISES_OR_ENDS_A_HOLD_FOR_A_PERSON = /^\s*(?:triage:\s*(?:needs-info|ready-for-agent)\b|等你：)/
+export const NOTE_THAT_RAISES_OR_ENDS_A_HOLD_FOR_A_PERSON = /^\s*(?:triage:\s*(?:needs-info|ready-for-agent)\b|等你：)/
 
 const key = (m: MessageView) => m.labels.key ?? `#${m.id}`
 const author = (m: MessageView) => m.author?.name || m.author?.handle || ''

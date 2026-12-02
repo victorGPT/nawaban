@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pointAt, UPSTREAM_VERBS } from './hint.ts'
 import { DIR, PORT, urlFor } from './host.ts'
@@ -47,6 +47,21 @@ function pointAtThisMachinesBoard() {
   if (process.env.BOARD_TOKEN) return
   const token = tokenOfServedBoardElseLetItsOwn401Answer()
   if (token !== undefined) process.env.BOARD_TOKEN = token
+}
+
+function countedNative(verb: string, run: Promise<number>): Promise<number> {
+  const count = (exit: number | 'crash') => {
+    try {
+      appendFileSync(join(DIR, 'counts.jsonl'), JSON.stringify({ at: new Date().toISOString(), native: verb, exit }) + '\n')
+    } catch {}
+  }
+  return run.then(
+    (exit) => (count(exit), exit),
+    (error) => {
+      count('crash')
+      throw error
+    },
+  )
 }
 
 const team = async () => (await import('@vercel/board')).board()
@@ -194,7 +209,7 @@ const COMMANDS: Record<string, Command> = {
       ['--native', '新派法，先只派 nawaban 的票：worker 带 BOARD_PROFILE 直接用 vb 领票；只收 --brief、--check、--model'],
       ['--json', '输出 JSON'],
     ],
-    run: async (rest) => (rest.includes('--native') ? (await import('./native-dispatch.ts')).dispatchNatively(rest.filter((word) => word !== '--native')) : (await import('./dispatch.ts')).dispatch(rest)),
+    run: async (rest) => (rest.includes('--native') ? countedNative('dispatch', (await import('./native-dispatch.ts')).dispatchNatively(rest.filter((word) => word !== '--native'))) : (await import('./dispatch.ts')).dispatch(rest)),
   },
   merge: {
     group: '派',
@@ -205,7 +220,7 @@ const COMMANDS: Record<string, Command> = {
       ['--dry-run', '只和 --native 用：判闸、说会走哪条路，不合、不写票'],
       ['--json', '输出 JSON'],
     ],
-    run: async (rest) => (rest.includes('--native') ? (await import('./native-merge.ts')).mergeNatively(rest.filter((word) => word !== '--native')) : (await import('./merge.ts')).merge(rest)),
+    run: async (rest) => (rest.includes('--native') ? countedNative(rest.includes('--dry-run') ? 'merge --dry-run' : 'merge', (await import('./native-merge.ts')).mergeNatively(rest.filter((word) => word !== '--native'))) : (await import('./merge.ts')).merge(rest)),
   },
   retire: {
     group: '少用',
@@ -221,7 +236,7 @@ const COMMANDS: Record<string, Command> = {
       ['--native', '新收窗，先和旧的并行，一轮跑完、可反复跑：repos.json 里每个仓库，PR 已合的 worktree 补关票，过草稿、忽略文件、进程、别人的 worktree 几道检查后关窗删 worktree，收不掉的原因记到票上；retire-off 照样停它'],
       ['--json', '输出 JSON'],
     ],
-    run: async (rest) => (rest.includes('--native') ? (await import('./native-retire.ts')).retireNatively(rest.filter((word) => word !== '--native')) : (await import('./retire.ts')).retire(rest)),
+    run: async (rest) => (rest.includes('--native') ? countedNative('retire', (await import('./native-retire.ts')).retireNatively(rest.filter((word) => word !== '--native'))) : (await import('./retire.ts')).retire(rest)),
   },
   tell: { group: '少用', usage: 'tell <票> <一句>', about: 'worker 把「回报：<票> <一句>」发给当前编排者；没找到就记在票上', run: async (rest) => (await import('./dispatch.ts')).tell(rest) },
   block: { group: '换原生', usage: 'block <票> <挡它的票>', about: '建票之后补一条被挡', flags: [['--json', '输出 JSON']], run: taskVerb('block') },

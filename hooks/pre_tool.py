@@ -3,10 +3,12 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 HOOKS = Path(__file__).resolve().parent
 BOARD_DIR = Path(os.environ.get("NAWABAN_BOARD_DIR") or os.path.expanduser("~/.nawaban/board"))
+COUNTS = BOARD_DIR / "counts.jsonl"
 SHELL_REMOVED_QUOTING = r"\\\n|[\x27\"\\]"
 ROLE_LABEL_COMMAND_TEXT = r"\bhc\b.*\blabel\b.*\brole\b"
 GH_ISSUE_COMMENT_IN_COMMAND_POSITION = r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*gh\s+issue\s+comment\b"
@@ -62,13 +64,28 @@ def orchestrator_refusal(raw, call):
 
 def refusal_in_process(raw, call, command):
     if sets_the_role_label(command):
-        return ROLE_LABEL_REFUSAL
+        return "role-label", ROLE_LABEL_REFUSAL
     if types_a_state_prefix_into_an_issue_comment(command):
-        return COMMENT_REFUSAL
+        return "issue-comment", COMMENT_REFUSAL
     try:
-        return orchestrator_refusal(raw, call)
+        return "orchestrator", orchestrator_refusal(raw, call)
     except Exception:
-        return None
+        return "orchestrator", None
+
+
+def repository_of(cwd):
+    r = subprocess.run(["git", "-C", cwd or ".", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    common = Path(r.stdout.strip())
+    return common.parent.name if r.returncode == 0 and common.name == ".git" else None
+
+
+def counted_without_touching_the_verdict(call, guard, blocked):
+    try:
+        line = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "hook": guard, "blocked": blocked, "repo": repository_of(call.get("cwd"))}
+        with COUNTS.open("a") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
 
 
 def guards_the_command_needs(command):
@@ -88,12 +105,14 @@ def main():
         command = runs_a_shell_command and (call.get("tool_input") or {}).get("command") or ""
     except (ValueError, AttributeError):
         return 0
-    why = refusal_in_process(raw, call, command)
+    guard, why = refusal_in_process(raw, call, command)
     if why:
+        counted_without_touching_the_verdict(call, guard, True)
         print(why, file=sys.stderr)
         return 2
     for guard in guards_the_command_needs(command):
         r = subprocess.run(["sh", str(HOOKS / guard)], input=raw, capture_output=True, text=True)
+        counted_without_touching_the_verdict(call, guard.removesuffix(".sh"), r.returncode == 2)
         sys.stdout.write(r.stdout)
         if r.returncode == 2:
             sys.stderr.write(r.stderr)
