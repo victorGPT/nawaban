@@ -191,9 +191,10 @@ const COMMANDS: Record<string, Command> = {
       ['--agent claude|codex|agy', '默认 claude'],
       ['--model <模型>', 'claude 默认 opus'],
       ['--to <终端>', '续用这个终端里在跑的 worker，只在它有搬不动的未提交改动或在跑的进程时用：它空着就叫它现在领，否则做完手上那张自己领'],
+      ['--native', '新派法，先只派 nawaban 的票：worker 带 BOARD_PROFILE 直接用 vb 领票；只收 --brief、--check、--model'],
       ['--json', '输出 JSON'],
     ],
-    run: async (rest) => (await import('./dispatch.ts')).dispatch(rest),
+    run: async (rest) => (rest.includes('--native') ? (await import('./native-dispatch.ts')).dispatchNatively(rest.filter((word) => word !== '--native')) : (await import('./dispatch.ts')).dispatch(rest)),
   },
   merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票；worker 由巡检收', flags: [['--json', '输出 JSON']], run: async (rest) => (await import('./merge.ts')).merge(rest) },
   retire: {
