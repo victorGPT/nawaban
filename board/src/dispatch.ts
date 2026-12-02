@@ -55,8 +55,8 @@ const sessionNameOf = (argv: string[] = []) => {
 const CLAIM_LEASE = '1h'
 const LANE_NOTE = /^\s*lane:\s*(\S.*?)\s*$/
 const BRIEF_NOTE = '派发 brief：'
-const NEXT_BRIEF = '照票正文和票上最新的决定'
-const ACCEPTED_BY_THE_BODY = '照票正文的完成标准逐条贴证据；做不到的写天花板和原因'
+export const NEXT_BRIEF = '照票正文和票上最新的决定'
+export const ACCEPTED_BY_THE_BODY = '照票正文的完成标准逐条贴证据；做不到的写天花板和原因'
 const NEXT_ACCEPT = '照票上 Acceptance criteria；开 PR 不合并'
 type Agent = keyof typeof WORKER_ARGV
 const isAgent = (name: string): name is Agent => Object.hasOwn(WORKER_ARGV, name)
@@ -66,7 +66,7 @@ const USAGE_NEXT = 'nawaban dispatch --help 看每个参数'
 type Args = { ref: string | undefined; name: string | undefined; brief: string; accept: string; checks: string[]; agent: Agent; model: string | undefined; to: string | undefined }
 type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null; body: string; before: Before | null }
 type Worktree = { path: string; branch: string; branchIsNew: boolean }
-const CHECKS_NOTE = '验收检查：'
+export const CHECKS_NOTE = '验收检查：'
 export const checksOf = (replies: MessageView[]): string[] => {
   const latest = replies.map((r) => r.text).findLast((t) => t.startsWith(CHECKS_NOTE))
   return latest ? JSON.parse(latest.slice(CHECKS_NOTE.length)) : []
@@ -298,7 +298,7 @@ async function worktreeFor(root: string, name: string, t: Takeover | null): Prom
   return { path, branch, branchIsNew }
 }
 
-const MERGE_LINE = `收尾：验收没说不合并时，PR 的 CI 绿、评论里贴了带 head sha 的「Codex review：无挡…」之后，跑 nawaban merge <PR 号>：它合并、关票；worktree 和终端由巡检收。票登记了 KR 时，merge 带上 --kr "<KR>=<后值> 实测|预计"`
+export const MERGE_LINE = `收尾：验收没说不合并时，PR 的 CI 绿、评论里贴了带 head sha 的「Codex review：无挡…」之后，跑 nawaban merge <PR 号>：它合并、关票；worktree 和终端由巡检收。票登记了 KR 时，merge 带上 --kr "<KR>=<后值> 实测|预计"`
 
 const MERGE_LINE_WITH_NO_TICKET_FOR_NAWABAN_MERGE_TO_FIND = '收尾：验收没说不合并时，PR 的 CI 绿之后按仓库文档（如 docs/agents/review.md）的合并方式合；这次没有票，别用 nawaban merge'
 
@@ -325,7 +325,7 @@ const reusedWorktreeLine = (wt: Pick<Worktree, 'path' | 'branch'>, merge: string
 
 const INSTALLED_PLUGINS = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'plugins', 'installed_plugins.json')
 
-async function workerRulesOfTheInstalledPstackElseNull(): Promise<string | null> {
+export async function workerRulesOfTheInstalledPstackElseNull(): Promise<string | null> {
   try {
     const { plugins } = JSON.parse(await readFile(INSTALLED_PLUGINS(), 'utf8')) as { plugins: Record<string, { scope: string; installPath: string }[]> }
     const installs = Object.entries(plugins).flatMap(([name, at]) => (name.startsWith('pstack@') ? at : []))
@@ -337,9 +337,9 @@ async function workerRulesOfTheInstalledPstackElseNull(): Promise<string | null>
 
 const NO_WORKER_RULES = '没找到装好的 pstack 的 worker.md，派单第一行没写 Read'
 
-const readFirst = (rules: string) => `Read ${rules} before anything else.`
+export const readFirst = (rules: string) => `Read ${rules} before anything else.`
 
-const KICKOFF_OVERRIDES_WORKER_RULES = 'worker.md 和这份派单冲突时以派单为准：收尾写的 CI、评审、验收检查和末尾的回报行就是 bar，不算另加；评审只挡 worker.md 说的两种（这个 head 上跑挂的、用户会碰到的 bug）；产品怎么表现、对外说什么、上不上生产、O 或 KR、权限与密钥、别人的数据、合规、指标口径、超出授权的花费要决策者定，记到票上再回报受阻，其余能撤回的自己定并记 decision'
+export const KICKOFF_OVERRIDES_WORKER_RULES = 'worker.md 和这份派单冲突时以派单为准：收尾写的 CI、评审、验收检查和末尾的回报行就是 bar，不算另加；评审只挡 worker.md 说的两种（这个 head 上跑挂的、用户会碰到的 bug）；产品怎么表现、对外说什么、上不上生产、O 或 KR、权限与密钥、别人的数据、合规、指标口径、超出授权的花费要决策者定，记到票上再回报受阻，其余能撤回的自己定并记 decision'
 
 const REPORT_CHARS_AT_MOST_KEEPING_THE_LATEST = 2000
 const BOOKKEEPING_NOTE = /^\s*(?:(?:coord|impact|lane|triage|retire):|派发|验收检查：|巡检：)/
@@ -385,13 +385,15 @@ function heldElsewhereWarning(task: MessageView | null): string | null {
 
 type ReportsVia = { ref: string; issue: string | undefined } | { name: string; orch: string }
 
-const CHECKS_HEAD = '验收检查（nawaban merge 合并前用看板的 tasks run 在 PR head 上逐条跑，全过才合并并关票；有一条非 0 就拒合，票记 failed 和输出尾巴。先在本地跑过）：'
+export const CHECKS_HEAD = '验收检查（nawaban merge 合并前用看板的 tasks run 在 PR head 上逐条跑，全过才合并并关票；有一条非 0 就拒合，票记 failed 和输出尾巴。先在本地跑过）：'
 const CHECKS_HEAD_WHERE_THE_WORKER_RUNS_THEM = '验收检查（合并前自己在 PR head 上逐条跑，全过才合并，结果记票）：'
 
 const checksLines = (checks: string[], ownScript: string | null) =>
   checks.length ? [ownScript ? CHECKS_HEAD_WHERE_THE_WORKER_RUNS_THEM : CHECKS_HEAD, ...checks.map((c) => `  ${c}`)] : []
 
-const SPEND_ROUND_TRIPS_LINE = '省往返：独立的只读调用一次发完；等结果用一次阻塞等待或完成通知，不隔几轮反复查同一状态，也不 sleep 后再查；先看清一条命令返回的字段再批量写'
+export const SPEND_ROUND_TRIPS_LINE = '省往返：独立的只读调用一次发完；等结果用一次阻塞等待或完成通知，不隔几轮反复查同一状态，也不 sleep 后再查；先看清一条命令返回的字段再批量写'
+
+export const REPORT_ONE_LINE_ONLY = '完成或受阻时只发下面一行，照抄其一，完成的填 PR 号。结论、实测输出、卡在哪、要谁做什么和中途进展都记在票上，不发给编排者（每条消息都会叫醒它）：'
 
 function briefReportingTo(via: ReportsVia, brief: string, accept: string, worktreeLine: string, ownScript: string | null, firstSteps: string[] = [], checks: string[] = [], peers: string[] = [], rules: string | null = null): string {
   const [task, reportLines] =
@@ -409,7 +411,7 @@ function briefReportingTo(via: ReportsVia, brief: string, accept: string, worktr
     `验收：${accept}`,
     ...checksLines(checks, ownScript),
     SPEND_ROUND_TRIPS_LINE,
-    '完成或受阻时只发下面一行，照抄其一，完成的填 PR 号。结论、实测输出、卡在哪、要谁做什么和中途进展都记在票上，不发给编排者（每条消息都会叫醒它）：',
+    REPORT_ONE_LINE_ONLY,
     ...reportLines,
   ].join('\n')
 }
