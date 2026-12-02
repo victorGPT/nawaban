@@ -57,8 +57,7 @@ async function removed(root: string, wt: Worktree) {
   if (wt.branchIsNew) await stdoutOrNullOnFailure('git', ['-C', root, 'branch', '-D', wt.branch])
 }
 
-async function assignedBeforeTheWorkerCanClaim(task: MessageView, as: string, root: string, wt: Worktree): Promise<string[]> {
-  const { principal } = (await upstreamAnswer(['whoami'])) as { principal: string }
+async function assignedBeforeTheWorkerCanClaim(task: MessageView, as: string, principal: string, root: string, wt: Worktree): Promise<string[]> {
   const keptFor = task.task?.for
   try {
     await quietly(said)(['tasks', 'assign', task.id, ...(task.task?.owner === principal ? [as] : ['--pool'])])
@@ -109,10 +108,11 @@ export function dispatchNatively(argv: string[]): Promise<number> {
     const as = sessionProfile('cc', session)
     const model = a.model ?? MODEL_WHEN_NONE_IS_NAMED
     const checks = a.check ?? []
+    const { principal } = (await upstreamAnswer(['whoami'])) as { principal: string }
     const wt = await worktreeFor(root, name)
     const brief = briefFor(key(task), task.id, as, wt, a.brief ?? NEXT_BRIEF, checks, await workerRulesOfTheInstalledPstackElseNull())
     const env = [`BOARD_PROFILE=${as}`, ...ENV_NAMING_THIS_BOARD_NOT_ITS_TOKEN.flatMap((k) => (process.env[k] ? [`${k}=${process.env[k]}`] : [])), INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES]
-    const assignedAsBefore = await assignedBeforeTheWorkerCanClaim(task, as, root, wt)
+    const assignedAsBefore = await assignedBeforeTheWorkerCanClaim(task, as, principal, root, wt)
     const address = await startedElseUndone(root, wt, name, ['env', ...env, 'claude', '-n', workerTitle(task.text.split('\n')[0]!, key(task)), '--session-id', session, '--model', model, `/pstack:poteto-mode ${brief}`], assignedAsBefore)
     await recordedAfterTheHandover(address, key(task), async () => {
       await quietly(said)(['label', task.id, `terminal=${address}`])
