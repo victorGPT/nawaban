@@ -103,6 +103,8 @@ async function windowsInside(w: Worktree, windows: Terminal[]): Promise<Terminal
 }
 
 async function windowBusyElseNull(t: Terminal, windows: Terminal[]): Promise<string | null> {
+  if (t.address === process.env.HC_TERMINAL_ID) return `${t.address} 是跑这条命令的终端`
+  if (t.labels?.role === 'orchestrator') return `${t.address} 是编排者`
   const status = t.status?.state
   if (status === 'working') return `${t.address} 在跑`
   if (!status) return `${t.address} 没报状态`
@@ -160,7 +162,7 @@ async function retiredElseWhyNot(w: Worktree, task: MessageView, pr: MergedPullR
   const others = inside.filter((t) => t.address !== mine)
   if (others.length) return `worktree 里还有别的终端 ${others.map((t) => t.address).join('、')}`
   const window = inside.find((t) => t.address === mine)
-  const busy = window && ((await windowBusyElseNull(window, windows)) ?? (await draftElseNull(window)) ?? (await changedSinceTheLookElseNull(window)))
+  const busy = window && ((await windowBusyElseNull(window, windows)) ?? (await changedSinceTheLookElseNull(window)) ?? (await draftElseNull(window)))
   if (busy) return busy
   if (retiringByItselfIsOff(boardDirAsConfiguredWhenAsked())) return '收窗刚被关掉'
   if (window) {

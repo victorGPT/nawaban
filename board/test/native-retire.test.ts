@@ -38,7 +38,8 @@ if (verb === 'ls') console.log(JSON.stringify({ terminals: fs.readdirSync(dir).m
 else if (verb === 'get') {
   const t = read(address)
   console.log(JSON.stringify(t))
-  if (t.workingAfterTheFirstLook) fs.writeFileSync(fileOf(address), JSON.stringify({ ...t, status: { state: 'working' }, workingAfterTheFirstLook: false }))
+  const gets = (t.gets ?? 0) + 1
+  fs.writeFileSync(fileOf(address), JSON.stringify({ ...t, gets, ...(t.changesAfterGets === gets ? t.changesTo : {}) }))
 }
 else if (verb === 'read') console.log(read(address).screen)
 else if (verb === 'attach') process.stdout.write(read(process.argv[4]).paint ?? '')
@@ -175,7 +176,10 @@ const KEPT: Kept[] = [
   { check: 'other terminal', arrange: (w) => terminal(`${w.address}b`, { cwd: w.worktree }), reason: '还有别的终端' },
   { check: 'another ticket held', arrange: async (w) => void (await thisMachinesUser.as(workerProfile(w.address)).tasks.claim((await thisMachinesUser.tasks.create('repo', { text: `${w.key}-NEXT`, labels: { key: `${w.key}-NEXT` } })).task.id, { lease: 3600 })), window: {}, reason: '还持或排着 K-ANOTHER-TICKET-HELD-NEXT' },
   { check: 'another ticket assigned', arrange: async (w) => void (await upstreamAnswer(['tasks', 'assign', (await thisMachinesUser.tasks.create('repo', { text: `${w.key}-NEXT`, labels: { key: `${w.key}-NEXT` } })).task.id, workerProfile(w.address)])), reason: '还持或排着 K-ANOTHER-TICKET-ASSIGNED-NEXT' },
-  { check: 'turned to work after the look', arrange: async () => {}, window: { workingAfterTheFirstLook: true }, reason: '在跑' },
+  { check: 'turned to work after the look', arrange: async () => {}, window: { changesAfterGets: 1, changesTo: { status: { state: 'working' } } }, reason: '在跑' },
+  { check: 'draft typed during the recheck', arrange: async () => {}, window: { changesAfterGets: 2, changesTo: { screen: '────\n❯ 新草稿\n────\n' } }, reason: '输入框里有字：新草稿' },
+  { check: 'the terminal running retire', arrange: async (w) => ({ HC_TERMINAL_ID: w.address }), reason: '是跑这条命令的终端' },
+  { check: 'orchestrator', arrange: async () => {}, window: { labels: { role: 'orchestrator' } }, reason: '是编排者' },
   { check: 'not dispatched here', arrange: async () => {}, by: () => team, reason: '没有本机派它的记录' },
   { check: 'process inside', arrange: async (w) => ({ LSOF_INSIDE: w.worktree }), reason: '里面有进程在跑：pid 4242，下一轮再删', windowClosed: true },
 ]
