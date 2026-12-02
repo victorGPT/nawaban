@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
-import { block, board } from '@vercel/board'
+import { block, board, type MessageView } from '@vercel/board'
 import { ACCEPTED_BY_THE_BODY, CHECKS_HEAD, CHECKS_NOTE, KICKOFF_OVERRIDES_WORKER_RULES, MERGE_LINE, NEXT_BRIEF, readFirst, REPORT_ONE_LINE_ONLY, saysWhatCountsAsDone, SPEND_ROUND_TRIPS_LINE, workerRulesOfTheInstalledPstackElseNull, workerTitle } from './dispatch.ts'
 import { stdoutOrNullOnFailure } from './host.ts'
 import { quietly, said } from './native.ts'
@@ -52,23 +52,40 @@ const briefFor = (ref: string, id: string, as: string, wt: Worktree, brief: stri
     `  nawaban tell ${ref} "受阻，详情在票上"`,
   ].join('\n')
 
-async function startedElseWorktreeRemoved(root: string, wt: Worktree, name: string, argv: string[]): Promise<string> {
+async function removed(root: string, wt: Worktree) {
+  await stdoutOrNullOnFailure('git', ['-C', root, 'worktree', 'remove', '--force', wt.path])
+  if (wt.branchIsNew) await stdoutOrNullOnFailure('git', ['-C', root, 'branch', '-D', wt.branch])
+}
+
+async function assignedBeforeTheWorkerCanClaim(task: MessageView, as: string, root: string, wt: Worktree): Promise<string[]> {
+  const { principal } = (await upstreamAnswer(['whoami'])) as { principal: string }
+  const keptFor = task.task?.for
+  try {
+    await quietly(said)(['tasks', 'assign', task.id, ...(task.task?.owner === principal ? [as] : ['--pool'])])
+  } catch (error) {
+    await removed(root, wt)
+    throw error
+  }
+  return ['tasks', 'assign', task.id, ...(keptFor ? [keptFor.slice(keptFor.lastIndexOf('+') + 1)] : ['--pool'])]
+}
+
+async function startedElseUndone(root: string, wt: Worktree, name: string, argv: string[], assignedAsBefore: string[]): Promise<string> {
   try {
     const address = JSON.parse((await promisify(execFile)('hc', ['run', '--bg', '--outlive-parent', '--json', '--name', name.slice(0, TERMINAL_NAME_CHARS), '--cwd', wt.path, ...argv])).stdout).address
     if (!address) throw new Error('hc run 没给地址')
     return address
   } catch (error) {
-    await stdoutOrNullOnFailure('git', ['-C', root, 'worktree', 'remove', '--force', wt.path])
-    if (wt.branchIsNew) await stdoutOrNullOnFailure('git', ['-C', root, 'branch', '-D', wt.branch])
-    throw new Refused(`hc run 失败，worktree 已删，票没动：${String((error as { stderr?: string }).stderr || (error as Error).message).trim()}`)
+    await upstreamAnswer(assignedAsBefore).catch(() => undefined)
+    await removed(root, wt)
+    throw new Refused(`hc run 失败，worktree 已删，指派已还原：${String((error as { stderr?: string }).stderr || (error as Error).message).trim()}`)
   }
 }
 
-async function afterTheHandover(address: string, ref: string, work: () => Promise<unknown>) {
+async function recordedAfterTheHandover(address: string, ref: string, work: () => Promise<unknown>) {
   try {
     await work()
   } catch (error) {
-    throw new Refused(`已派给 hc ${address}，但指派或记 ${ref} 失败：${(error as Error).message}`)
+    throw new Refused(`已派给 hc ${address}，但记到 ${ref} 上失败：${(error as Error).message}`)
   }
 }
 
@@ -93,10 +110,9 @@ export function dispatchNatively(argv: string[]): Promise<number> {
     const wt = await worktreeFor(root, name)
     const brief = briefFor(key(task), task.id, as, wt, a.brief ?? NEXT_BRIEF, checks, await workerRulesOfTheInstalledPstackElseNull())
     const env = [`BOARD_PROFILE=${as}`, ...ENV_NAMING_THIS_BOARD_NOT_ITS_TOKEN.flatMap((k) => (process.env[k] ? [`${k}=${process.env[k]}`] : [])), INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES]
-    const address = await startedElseWorktreeRemoved(root, wt, name, ['env', ...env, 'claude', '-n', workerTitle(task.text.split('\n')[0]!, key(task)), '--session-id', session, '--model', model, `/pstack:poteto-mode ${brief}`])
-    await afterTheHandover(address, key(task), async () => {
-      const { principal } = (await upstreamAnswer(['whoami'])) as { principal: string }
-      await quietly(said)(['tasks', 'assign', task.id, ...(task.task?.owner === principal ? [as] : ['--pool'])])
+    const assignedAsBefore = await assignedBeforeTheWorkerCanClaim(task, as, root, wt)
+    const address = await startedElseUndone(root, wt, name, ['env', ...env, 'claude', '-n', workerTitle(task.text.split('\n')[0]!, key(task)), '--session-id', session, '--model', model, `/pstack:poteto-mode ${brief}`], assignedAsBefore)
+    await recordedAfterTheHandover(address, key(task), async () => {
       await board().as(profile()).reply(task.id, block('nawaban-dispatch@2', { worker: name, terminal: address, accept: ACCEPTED_BY_THE_BODY, orchestrator: orch, agent: 'claude', model }))
       if (checks.length) await board().as(profile()).reply(task.id, `${CHECKS_NOTE}${JSON.stringify(checks)}`)
     })

@@ -25,7 +25,10 @@ const HC_STAND_IN_KNOWING_ORCHESTRATOR_TORCH_AND_STARTING_EVERY_WORKER_AT_T99 = 
 printf '%s\\n' "$*" >> "$HC_LOG"
 case "$1" in
   get) if [ "$2" = torch ]; then echo '{"state":"live","labels":{"role":"orchestrator"}}'; else echo '{"labels":{}}'; fi ;;
-  run) if [ -n "$HC_RUN_FAIL" ]; then echo 'no core' >&2; exit 1; fi; echo '{"address":"t99"}' ;;
+  run) if [ -n "$HC_RUN_FAIL" ]; then echo 'no core' >&2; exit 1; fi
+       if [ -n "$HC_RUN_CLAIMS" ]; then for a in "$@"; do case "$a" in BOARD_PROFILE=*) p=\${a#BOARD_PROFILE=} ;; esac; done
+         BOARD_PROFILE=$p node "$VB" tasks claim "$HC_RUN_CLAIMS" > "$HC_LOG.claim" 2>&1 && echo claimed >> "$HC_LOG.claim"; fi
+       echo '{"address":"t99"}' ;;
 esac
 `
 
@@ -51,13 +54,13 @@ afterAll(() => server.close())
 
 async function dispatchFromTheOrchestrator(argv: string[], extra: Record<string, string> = {}) {
   const log = join(tmp, `hc-${Math.random()}.log`)
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${tmp}:${process.env.PATH}`, BOARD_URL: url, BOARD_TOKEN: SECRET, CLAUDE_CODE_SESSION_ID: 'aaaa1111-0000', CLAUDE_CONFIG_DIR: join(tmp, 'claude'), HC_TERMINAL_ID: 'torch', HC_LOG: log, HC_RUN_FAIL: '', NAWABAN_BOARD_DIR: join(tmp, 'board'), ...extra }
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${tmp}:${process.env.PATH}`, BOARD_URL: url, BOARD_TOKEN: SECRET, CLAUDE_CODE_SESSION_ID: 'aaaa1111-0000', CLAUDE_CONFIG_DIR: join(tmp, 'claude'), HC_TERMINAL_ID: 'torch', HC_LOG: log, HC_RUN_FAIL: '', HC_RUN_CLAIMS: '', VB, NAWABAN_BOARD_DIR: join(tmp, 'board'), ...extra }
   delete env.NAWABAN_BOARD_PORT
   const r = await exec('node', [CLI, 'dispatch', ...argv], { cwd: repo, env }).then(
     (ok) => ({ code: 0, ...ok }),
     (error) => ({ code: error.code as number, stdout: error.stdout as string, stderr: error.stderr as string }),
   )
-  return { ...r, hc: existsSync(log) ? await readFile(log, 'utf8') : '' }
+  return { ...r, hc: existsSync(log) ? await readFile(log, 'utf8') : '', claim: existsSync(`${log}.claim`) ? await readFile(`${log}.claim`, 'utf8') : '' }
 }
 
 const vb = (env: Record<string, string>, ...argv: string[]) => exec('node', [VB, ...argv], { env: { ...process.env, BOARD_URL: url, BOARD_TOKEN: SECRET, ...env } })
@@ -108,13 +111,24 @@ it('continues the commits a removed worktree left on the ticket branch, and refu
   expect((await git(wt, 'log', '-1', '--format=%s')).stdout.trim()).toBe('left behind')
 })
 
-it('removes the worktree and its new branch and leaves the ticket alone when hc run fails', async () => {
+it('lets a worker that claims the moment it starts take a ticket still kept for the worker before it', async () => {
+  const id = await newTask('N-RACE')
+  await vb({}, 'tasks', 'assign', id, 'cc-old00000')
+  const r = await dispatchFromTheOrchestrator(['N-RACE', '--native'], { HC_RUN_CLAIMS: id })
+  expect(r.code).toBe(0)
+  expect(r.claim).toMatch(/claimed\n$/)
+})
+
+it('removes the worktree and its new branch and gives the ticket back to whom it was kept for when hc run fails', async () => {
   const id = await newTask('N-FAIL')
+  await vb({}, 'tasks', 'assign', id, 'cc-old00000')
+  const keptFor = (await team.thread(id)).message.task?.for
   const r = await dispatchFromTheOrchestrator(['N-FAIL', '--native'], { HC_RUN_FAIL: '1' })
-  expect([r.code, r.stderr]).toEqual([1, '✗ hc run 失败，worktree 已删，票没动：no core\n'])
+  expect([r.code, r.stderr.split('\n').at(-2)]).toEqual([1, '✗ hc run 失败，worktree 已删，指派已还原：no core'])
   expect(existsSync(join(tmp, 'repo-n-fail'))).toBe(false)
   expect((await git(repo, 'branch', '--list', 'wt/n-fail')).stdout).toBe('')
-  expect((await team.thread(id)).message.task?.for).toBeNull()
+  expect(keptFor).toMatch(/\+cc-old00000$/)
+  expect((await team.thread(id)).message.task?.for).toBe(keptFor)
   expect((await team.thread(id)).replies).toEqual([])
 })
 
