@@ -9,12 +9,12 @@ import { NOTE_THAT_RAISES_OR_ENDS_A_HOLD_FOR_A_PERSON } from '../src/page.ts'
 const DAY_MS = 86400e3
 const PANEL = '[决策者经面板]'
 const PANEL_KINDS = [
-  ['pick', / 选 /],
-  ['reply', / 答复：/],
-  ['decided', / 已定，/],
-  ['unclear', / 背景不够/],
-  ['incomplete', /待决未就绪|卡片不全/],
-  ['capture', / 收件箱：/],
+  ['capture', /^收件箱：/],
+  ['incomplete', /^(?:待决未就绪|卡片不全)/],
+  ['pick', /^(\S+) 选 /],
+  ['reply', /^(\S+) 答复：/],
+  ['decided', /^(\S+) 已定，/],
+  ['unclear', /^(\S+) 背景不够/],
 ]
 const PANEL_ANSWERS = new Set(['pick', 'reply', 'decided'])
 const EXIT_NAMES = { 0: 'done', 1: 'refused', 2: 'misused', 3: 'waiting' }
@@ -73,7 +73,7 @@ const holds = resolves.map((resolve) => {
 const panelFrom = Math.min(since, ...holds.map((h) => h.openedAfter))
 
 const panelSaid = new Map()
-for (const root of [join(homedir(), '.claude', 'projects'), join(homedir(), '.codex', 'sessions')]) {
+for (const root of [join(homedir(), '.claude', 'projects'), join(homedir(), '.codex', 'sessions'), join(homedir(), '.codex', 'archived_sessions')]) {
   for (const file of transcripts(root, panelFrom)) {
     for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
       if (!line.includes(PANEL)) continue
@@ -91,8 +91,12 @@ for (const root of [join(homedir(), '.claude', 'projects'), join(homedir(), '.co
   }
 }
 const panel = [...panelSaid.values()].map(({ at, text }) => {
-  const kind = PANEL_KINDS.find(([, test]) => test.test(text))?.[0] ?? 'other'
-  return { at, kind, ref: text.slice(PANEL.length).trim().split(/\s+/)[0] }
+  const said = text.slice(PANEL.length).trim()
+  for (const [kind, shape] of PANEL_KINDS) {
+    const m = shape.exec(said)
+    if (m) return { at, kind, ref: m[1] ?? null }
+  }
+  return { at, kind: 'other', ref: null }
 })
 const panelAnswers = panel.filter((p) => PANEL_ANSWERS.has(p.kind))
 const answeredOnThePanel = ({ resolve, openedAfter }) => panelAnswers.some((p) => p.ref === shownRefOf(resolve.re) && p.at > openedAfter && p.at <= resolve.at)

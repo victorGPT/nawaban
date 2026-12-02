@@ -67,6 +67,8 @@ it('counts where the decision-maker answered, the inbox, every guard and every n
       typed(IN, '[决策者经面板] SHOP-2 选 A'),
       typed(IN, '[决策者经面板] SHOP-2 选 A'),
       typed(IN, '[决策者经面板] #12 答复：D'),
+      typed(IN, '[决策者经面板] SHOP-9 答复：我 选 A'),
+      typed(IN, '[决策者经面板] 收件箱：明天 选 个名字。请转成任务或命令，回我结果'),
       typed(IN, '[决策者经面板] 待决未就绪（不满足就绪标准），请按待决策项格式重写：SHOP-3'),
       typed(IN, '[决策者经面板] SHOP-3 选 A', { isSidechain: true }),
       typed(BEFORE, '[决策者经面板] SHOP-3 选 A'),
@@ -75,15 +77,19 @@ it('counts where the decision-maker answered, the inbox, every guard and every n
     ].join('\n'),
   )
   await utimes(join(session, 's.jsonl'), IN / 1000, IN / 1000)
+  const archived = join(home, '.codex', 'archived_sessions')
+  await mkdir(archived, { recursive: true })
+  await writeFile(join(archived, 'rollout.jsonl'), JSON.stringify({ type: 'event_msg', timestamp: at(IN), payload: { type: 'user_message', message: '[决策者经面板] SHOP-8 已定，请核实后记已决（决策记录）' } }))
+  await utimes(join(archived, 'rollout.jsonl'), IN / 1000, IN / 1000)
   const out = await new Promise<string>((resolve, reject) =>
     execFile('node', [SCRIPT, '--since', at(IN - 1000), '--until', at(IN + 86400e3)], { env: { ...process.env, HOME: home, NAWABAN_BOARD_DIR: dir } }, (error, stdout) =>
       error ? reject(error) : resolve(stdout),
     ),
   )
   const counted = JSON.parse(out)
-  expect(counted.answers).toEqual({ web: 2, panel: 2, inspector: 0, conversation: 3 })
+  expect(counted.answers).toEqual({ web: 2, panel: 4, inspector: 0, conversation: 3 })
   expect(counted.resolves).toBe(8)
-  expect(counted.panel).toEqual({ pick: 1, reply: 1, incomplete: 1 })
+  expect(counted.panel).toEqual({ pick: 1, reply: 2, decided: 1, incomplete: 1, capture: 1 })
   expect(counted.inbox).toEqual({ written: 2, toTask: 1, stillOpen: 1 })
   expect(counted.counted).toEqual({ since: at(BEFORE), lines: 6 })
   expect(counted.hooks).toEqual({ 'retire-guard': { fired: 2, blocked: 1, repos: { shop: 2 } }, 'gh-account-guard': { fired: 1, blocked: 0, repos: { roubao: 1 } } })
