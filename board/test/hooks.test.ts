@@ -299,11 +299,12 @@ it('gives the orchestrator what the web page wrote in full once per session, the
   expect(await prompt(S2)).toBe('')
 })
 
-it('holds an agent closing a task with the board CLI, and lets a merge run with no KR declared', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+it('holds an agent failing a task with the board CLI, lets its complete through, and lets a merge run with no KR declared', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
   const call = (command: string) => ({ cwd: repo, tool_input: { command } })
-  const boardClose = await hook('pre-tool.sh', call('vb tasks complete 5'))
-  expect([boardClose.code, boardClose.err]).toEqual([2, expect.stringContaining('nawaban close')])
-  expect(boardClose.err).not.toContain('改用')
+  const boardFail = await hook('pre-tool.sh', call('vb tasks fail 5 boom'))
+  expect([boardFail.code, boardFail.err]).toEqual([2, expect.stringContaining('vb tasks cancel')])
+  expect(boardFail.err).not.toContain('改用')
+  expect((await hook('pre-tool.sh', call('vb tasks complete 5 --as cc-12345678'))).code).toBe(0)
   const merge = await hook('pre-tool.sh', call('scripts/merge.sh 7'))
   expect([merge.code, merge.err]).toEqual([0, ''])
 })

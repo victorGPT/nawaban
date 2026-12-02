@@ -5,14 +5,14 @@ type BashCall = { cwd?: string; tool_input?: { command?: string } }
 
 const LET_IT_RUN = 0
 const HOOK_REFUSES_TOOL_CALL = 2
-const BOARD_CLI_CLOSING_TASK_IN_COMMAND_POSITION =
-  /(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:(?:npx|bunx|pnpm|yarn|exec|dlx|node|vercel)(?:\s+-\S+)*\s+)*(?:\S*\/)?(?:vb|board|nawaban|cli\.ts|@vercel\/board(?:@\S*)?)\s+(?:[^;&|\n)]*\s)?tasks\s+(?:complete|fail|cancel)(?=[\s;&|)]|$)/
+const BOARD_CLI_FAILING_TASK_IN_COMMAND_POSITION =
+  /(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:(?:npx|bunx|pnpm|yarn|exec|dlx|node|vercel)(?:\s+-\S+)*\s+)*(?:\S*\/)?(?:vb|board|nawaban|cli\.ts|@vercel\/board(?:@\S*)?)\s+(?:[^;&|\n)]*\s)?tasks\s+fail(?=[\s;&|)]|$)/
 
 const quotedStringsBlankedSoAMentionIsNeverACommand = (cmd: string) => cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q) => "'" + 'x'.repeat(q.length - 2) + "'")
 
 export function closeGate(cmd: string): string | null {
-  return BOARD_CLI_CLOSING_TASK_IN_COMMAND_POSITION.test(quotedStringsBlankedSoAMentionIsNeverACommand(cmd))
-    ? 'agent 不直接调 tasks complete|fail|cancel:关单用 nawaban close <key> --done|--cancelled'
+  return BOARD_CLI_FAILING_TASK_IN_COMMAND_POSITION.test(quotedStringsBlankedSoAMentionIsNeverACommand(cmd))
+    ? 'agent 不调 tasks fail：等它的票会一直等着。做完用 vb tasks complete，不做了用 vb tasks cancel，再照 nawaban 技能 events.md 的「作废」放行下游'
     : null
 }
 

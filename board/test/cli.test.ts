@@ -190,13 +190,13 @@ it('keeps the JSON the panel reads', async () => {
   expect(JSON.parse((await succeeds('json', 'projects')).out)).toEqual(JSON.parse(JSON.stringify(await projectsData(team))))
 })
 
-it('refuses closing a task with the upstream verb through hook guard, as guard did', EVERY_STEP_STARTS_A_NODE, async () => {
-  const input = JSON.stringify({ cwd: boardDir, tool_input: { command: 'nawaban board tasks complete 12' } })
+it('refuses failing a task with the upstream verb through hook guard, as guard did', EVERY_STEP_STARTS_A_NODE, async () => {
+  const input = JSON.stringify({ cwd: boardDir, tool_input: { command: 'nawaban board tasks fail 12 x' } })
   const hook = await nawaban(['hook', 'guard'], { input })
-  expect([hook.code, hook.err]).toEqual([2, expect.stringContaining('nawaban close')])
+  expect([hook.code, hook.err]).toEqual([2, expect.stringContaining('vb tasks cancel')])
   const old = await nawaban(['guard'], { input })
   expect([old.code, hintedCommand(old.err)]).toEqual([2, 'hook guard'])
-  expect((await nawaban(['hook', 'guard'], { input: JSON.stringify({ cwd: boardDir, tool_input: { command: 'nawaban close X --done' } }) })).code).toBe(0)
+  expect((await nawaban(['hook', 'guard'], { input: JSON.stringify({ cwd: boardDir, tool_input: { command: 'vb tasks complete 12 --as cc-12345678' } }) })).code).toBe(0)
 })
 
 it("runs an upstream verb typed bare, and names the board form that runs it too", EVERY_STEP_STARTS_A_NODE, async () => {
