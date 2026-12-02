@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
+import { NOTE_THAT_RAISES_OR_ENDS_A_HOLD_FOR_A_PERSON } from '../src/page.ts'
 
 const DAY_MS = 86400e3
 const PANEL = '[决策者经面板]'
@@ -25,6 +26,8 @@ const within = (ms) => ms >= since && ms < until
 const dir = process.env.NAWABAN_BOARD_DIR ?? join(homedir(), '.nawaban', 'board')
 
 const carries = (schema) => (m) => new RegExp('^```json#' + schema + '@\\d+$', 'm').test(m.text)
+const startsOrEndsAHold = (m) =>
+  carries('nawaban-ask')(m) || carries('nawaban-resolve')(m) || (!/^```json#/m.test(m.text) && NOTE_THAT_RAISES_OR_ENDS_A_HOLD_FOR_A_PERSON.test(m.text))
 const db = new DatabaseSync(join(dir, 'local.db'), { readOnly: true })
 const messages = db
   .prepare('select id, re, channel, created_at, data from board_messages where deleted = 0 and created_at >= ? and created_at < ?')
@@ -63,7 +66,7 @@ const typedPrompt = (o) => {
 const resolves = messages.filter(carries('nawaban-resolve'))
 const holds = resolves.map((resolve) => {
   const earlier = earlierInTheThread.all(resolve.re, resolve.at).map((row) => ({ at: row.created_at, ...JSON.parse(row.data) }))
-  const openedAfter = earlier.findLast(carries('nawaban-resolve'))?.at ?? rootCreatedAt(resolve.re)
+  const openedAfter = earlier.findLast(startsOrEndsAHold)?.at ?? rootCreatedAt(resolve.re)
   return { resolve, openedAfter, answeredOnTheWeb: earlier.some((m) => m.at > openedAfter && carries('nawaban-web-answer')(m)) }
 })
 const panelFrom = Math.min(since, ...holds.map((h) => h.openedAfter))
