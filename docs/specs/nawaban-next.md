@@ -159,7 +159,7 @@
 - 怎么回退：每步一个 PR，回退就是 revert。数据格式没变，不用迁回。
   - 实测：0.57.0 写过票、块和回复之后，旧版 0.53.0 的 `nawaban show`、`list`、`event note` 在同一个库上正常，新注册的块也显示出来。0.57.0 打开库前后表结构的哈希一样（`0132e6f8b8e6`），这只说明表结构没变。
   - 实测（NAWABAN-NEXT-02，真库只读拷贝，原生 `vb` 先写，再用 main 上的旧版 `nawaban`）：`claim`、`close`、`merge`、`okr`、`dispatch` 都过，旧网页和 Herdr 面板读的 JSON 也照常显示原生写的票、待决卡和 KR 读数。roubao 的票同样过，它的 `merge` 照设计拒合并指向 `scripts/merge.sh`。`merge` 和 `dispatch` 用的是 `gh`、`hc` 的替身和临时仓库，没碰真 PR 和终端。
-  - 回退要的条件：原生的 `BOARD_PROFILE` 要等于旧版按会话算的身份（`cc-` 加会话号前 8 位）。不等时，原生指派给 worker 名的票旧版领不到也关不了，要编排者先 `vb tasks assign <票> --pool`，持着的租约要等交还或过期（实测）。
+  - 回退要的条件：原生的 `BOARD_PROFILE` 要等于旧版按会话算的身份：agent 前缀（Claude Code 是 `cc-`，Codex 是 `cx-`，Antigravity 是 `agy-`）加会话号前 8 位，算法见 `board/src/tasks.ts:28-35`。不等时，原生指派给 worker 名的票旧版领不到也关不了，要编排者先 `vb tasks assign <票> --pool`，持着的租约要等交还或过期（实测）。
   - 没验的：带 `sync` 的板进程来回切；钩子（续租、进展、守卫）对原生写的票；Herdr 面板真渲染（只跑了它读的 JSON 和它的视图函数）。
   - 单向的有一条：schema 版本注册后改不了也删不掉，改就是下一个版本号。它只多占一个名字。
   - 所以方案 B 是双向门，前提是新 `dispatch` 把 `BOARD_PROFILE` 设成会话身份。
