@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     defaults:
       run:
         working-directory: board
@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: '24'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check --shard=${{ matrix.shard }}/4
+      - run: pnpm check --shard=${{ matrix.shard }}/5
   web:
     runs-on: ubuntu-latest
     defaults:
