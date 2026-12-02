@@ -35,7 +35,11 @@ const fileOf = (a) => path.join(dir, a + '.json')
 const read = (a) => JSON.parse(fs.readFileSync(fileOf(a), 'utf8'))
 fs.appendFileSync(process.env.HC_LOG, process.argv.slice(2).join(' ') + '\\n')
 if (verb === 'ls') console.log(JSON.stringify({ terminals: fs.readdirSync(dir).map((f) => read(f.slice(0, -5))).filter((t) => t.state === 'live').map(({ address, cwd, state, name, parent }) => ({ address, cwd, state, name, parent })) }))
-else if (verb === 'get') console.log(JSON.stringify(read(address)))
+else if (verb === 'get') {
+  const t = read(address)
+  console.log(JSON.stringify(t))
+  if (t.workingAfterTheFirstLook) fs.writeFileSync(fileOf(address), JSON.stringify({ ...t, status: { state: 'working' }, workingAfterTheFirstLook: false }))
+}
 else if (verb === 'read') console.log(read(address).screen)
 else if (verb === 'attach') process.stdout.write(read(process.argv[4]).paint ?? '')
 else if (verb === 'kill') fs.writeFileSync(fileOf(address), JSON.stringify({ ...read(address), state: 'finished' }))
@@ -169,7 +173,9 @@ const KEPT: Kept[] = [
   { check: 'draft', arrange: async () => {}, window: { screen: '────\n❯ 等我想一下\n────\n' }, reason: '输入框里有字：等我想一下' },
   { check: 'ignored file', arrange: (w) => writeFile(join(w.worktree, '.env'), 'SECRET=1'), reason: '有被忽略、说不准还要不要的文件 1 个：.env（拷到 retire-before/' },
   { check: 'other terminal', arrange: (w) => terminal(`${w.address}b`, { cwd: w.worktree }), reason: '还有别的终端' },
-  { check: 'another ticket held', arrange: async (w) => void (await thisMachinesUser.as(workerProfile(w.address)).tasks.claim((await thisMachinesUser.tasks.create('repo', { text: `${w.key}-NEXT`, labels: { key: `${w.key}-NEXT` } })).task.id, { lease: 3600 })), window: {}, reason: '还持 K-ANOTHER-TICKET-HELD-NEXT' },
+  { check: 'another ticket held', arrange: async (w) => void (await thisMachinesUser.as(workerProfile(w.address)).tasks.claim((await thisMachinesUser.tasks.create('repo', { text: `${w.key}-NEXT`, labels: { key: `${w.key}-NEXT` } })).task.id, { lease: 3600 })), window: {}, reason: '还持或排着 K-ANOTHER-TICKET-HELD-NEXT' },
+  { check: 'another ticket assigned', arrange: async (w) => void (await upstreamAnswer(['tasks', 'assign', (await thisMachinesUser.tasks.create('repo', { text: `${w.key}-NEXT`, labels: { key: `${w.key}-NEXT` } })).task.id, workerProfile(w.address)])), reason: '还持或排着 K-ANOTHER-TICKET-ASSIGNED-NEXT' },
+  { check: 'turned to work after the look', arrange: async () => {}, window: { workingAfterTheFirstLook: true }, reason: '在跑' },
   { check: 'not dispatched here', arrange: async () => {}, by: () => team, reason: '没有本机派它的记录' },
   { check: 'process inside', arrange: async (w) => ({ LSOF_INSIDE: w.worktree }), reason: '里面有进程在跑：pid 4242，下一轮再删', windowClosed: true },
 ]

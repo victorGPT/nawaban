@@ -29,7 +29,7 @@ const NOT_AN_ANCESTOR = 1
 type Worktree = { root: string; path: string; name: string }
 type MergedPullRequest = { number: number; url: string; headRefOid: string }
 type Looked = { worktree: string; ticket: string | null; retired?: string; kept?: string; closed?: string }
-type Round = { principal: string; windows: () => Promise<Terminal[]> }
+type Round = { principal: string }
 
 const git = (dir: string, ...args: string[]) => stdoutOrNullOnFailure('git', ['-C', dir, ...args])
 const pause = (ms: number) => new Promise((wake) => setTimeout(wake, ms))
@@ -91,9 +91,14 @@ async function sitsIn(t: Terminal, path: string): Promise<boolean> {
   return false
 }
 
-async function windowsInside(w: Worktree, round: Round): Promise<Terminal[]> {
+async function liveWindowsElseNull(): Promise<Terminal[] | null> {
+  const live = await liveTerminalsElseNullUnread()
+  return live && Promise.all(live.map(async (t) => ({ ...t, ...(await terminalOf(t.address)) })))
+}
+
+async function windowsInside(w: Worktree, windows: Terminal[]): Promise<Terminal[]> {
   const inside: Terminal[] = []
-  for (const t of await round.windows()) if (await sitsIn(t, w.path)) inside.push(t)
+  for (const t of windows) if (await sitsIn(t, w.path)) inside.push(t)
   return inside
 }
 
@@ -106,11 +111,23 @@ async function windowBusyElseNull(t: Terminal, windows: Terminal[]): Promise<str
   const child = windows.find((x) => x.parent === t.address)
   if (child) return `${t.address} 起的 ${child.address} 还开着`
   const as = workerProfileOf(t)
-  const holding = (await all({ state: 'open' })).find((o) => o.labels.terminal === t.address || (!!as && !!live(o)?.actor.endsWith(`+${as}`)))
-  if (holding) return `${t.address} 还持 ${key(holding)}`
+  const itsProfile = (actor: string | null | undefined) => !!as && !!actor?.endsWith(`+${as}`)
+  const holding = (await all({ state: 'open' })).find((o) => o.labels.terminal === t.address || itsProfile(live(o)?.actor) || itsProfile(o.task?.for))
+  return holding ? `${t.address} 还持或排着 ${key(holding)}` : null
+}
+
+async function draftElseNull(t: Terminal): Promise<string | null> {
   const box = await typedInTheBoxOf(t.address)
   if (!box.seen) return `看不到 ${t.address} 的输入框，认不出有没有草稿`
   return box.text ? `${t.address} 输入框里有字：${box.text.split('\n')[0]!.slice(0, 40)}` : null
+}
+
+async function changedSinceTheLookElseNull(looked: Terminal): Promise<string | null> {
+  const windows = await liveWindowsElseNull()
+  const now = windows?.find((t) => t.address === looked.address)
+  if (!windows || !now) return `核过之后读不到 ${looked.address}`
+  if (now.pid !== looked.pid) return `${looked.address} 核过之后换了进程`
+  return windowBusyElseNull(now, windows)
 }
 
 async function closedElseWhyNot(address: string): Promise<string | null> {
@@ -136,13 +153,14 @@ async function processInsideElseNull(path: string): Promise<string | null> {
 async function retiredElseWhyNot(w: Worktree, task: MessageView, pr: MergedPullRequest, round: Round, said: string[]): Promise<string | null> {
   const kept = (await workNotInThePullRequestElseNull(w, pr)) ?? (await ignoredFilesElseNull(w, task))
   if (kept) return kept
-  const windows = await round.windows()
-  const inside = await windowsInside(w, round)
+  const windows = await liveWindowsElseNull()
+  if (!windows) return 'hc ls 读不到'
+  const inside = await windowsInside(w, windows)
   const mine = lastDispatchOf(await everyReplyOf(task.id))?.terminal
   const others = inside.filter((t) => t.address !== mine)
   if (others.length) return `worktree 里还有别的终端 ${others.map((t) => t.address).join('、')}`
   const window = inside.find((t) => t.address === mine)
-  const busy = window && (await windowBusyElseNull(window, windows))
+  const busy = window && ((await windowBusyElseNull(window, windows)) ?? (await draftElseNull(window)) ?? (await changedSinceTheLookElseNull(window)))
   if (busy) return busy
   if (retiringByItselfIsOff(boardDirAsConfiguredWhenAsked())) return '收窗刚被关掉'
   if (window) {
@@ -197,12 +215,9 @@ export function retireNatively(argv: string[]): Promise<number> {
     }
     const dir = boardDirAsConfiguredWhenAsked()
     if (retiringByItselfIsOff(dir)) return { shown: `收窗关着，什么都没收：删掉 ${join(dir, RETIRE_OFF_FILE)} 就再开`, json: { off: true, looked: [] } }
-    const live = await liveTerminalsElseNullUnread()
-    if (live === null) throw new Refused('hc ls 读不到，什么都没收')
-    let full: Promise<Terminal[]> | undefined
-    const windows = () => (full ??= Promise.all(live.map(async (t) => ({ ...t, ...(await terminalOf(t.address)) }))))
+    if ((await liveTerminalsElseNullUnread()) === null) throw new Refused('hc ls 读不到，什么都没收')
     const { principal } = (await upstreamAnswer(['whoami'])) as { principal: string }
-    const round: Round = { principal, windows }
+    const round: Round = { principal }
     const roots = new Set((await Promise.all(Object.values(await reposReadOnEveryUseSoEditsNeedNoRestart(dir)).map(mainCheckoutRealPathOf))).filter((root): root is string => !!root))
     const all: Looked[] = []
     for (const root of roots) {
