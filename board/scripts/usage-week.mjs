@@ -30,14 +30,15 @@ const messages = db
   .prepare('select id, re, channel, created_at, data from board_messages where deleted = 0 and created_at >= ? and created_at < ?')
   .all(since, until)
   .map((row) => ({ ...JSON.parse(row.data), id: row.id, re: row.re, channel: row.channel, at: row.created_at }))
-const rootOf = db.prepare('select data from board_messages where id = ?')
+const rootOf = db.prepare('select created_at, data from board_messages where id = ?')
 const shownRefOf = (id) => {
   const row = rootOf.get(id)
   return (row && JSON.parse(row.data).labels?.key) || '#' + id
 }
+const rootCreatedAt = (id) => rootOf.get(id)?.created_at ?? -Infinity
 const earlierInTheThread = db.prepare('select created_at, data from board_messages where re = ? and deleted = 0 and created_at < ? order by created_at')
 
-function* transcripts(root) {
+function* transcripts(root, from) {
   let names
   try {
     names = readdirSync(root)
@@ -47,8 +48,8 @@ function* transcripts(root) {
   for (const name of names) {
     const path = join(root, name)
     const s = statSync(path, { throwIfNoEntry: false })
-    if (s?.isDirectory()) yield* transcripts(path)
-    else if (name.endsWith('.jsonl') && s && s.mtimeMs >= since) yield path
+    if (s?.isDirectory()) yield* transcripts(path, from)
+    else if (name.endsWith('.jsonl') && s && s.mtimeMs >= from) yield path
   }
 }
 
@@ -59,9 +60,17 @@ const typedPrompt = (o) => {
   return typeof c === 'string' ? c : Array.isArray(c) ? (c.find((p) => p.type === 'text')?.text ?? null) : null
 }
 
+const resolves = messages.filter(carries('nawaban-resolve'))
+const holds = resolves.map((resolve) => {
+  const earlier = earlierInTheThread.all(resolve.re, resolve.at).map((row) => ({ at: row.created_at, ...JSON.parse(row.data) }))
+  const openedAfter = earlier.findLast(carries('nawaban-resolve'))?.at ?? rootCreatedAt(resolve.re)
+  return { resolve, openedAfter, answeredOnTheWeb: earlier.some((m) => m.at > openedAfter && carries('nawaban-web-answer')(m)) }
+})
+const panelFrom = Math.min(since, ...holds.map((h) => h.openedAfter))
+
 const panelSaid = new Map()
 for (const root of [join(homedir(), '.claude', 'projects'), join(homedir(), '.codex', 'sessions')]) {
-  for (const file of transcripts(root)) {
+  for (const file of transcripts(root, panelFrom)) {
     for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
       if (!line.includes(PANEL)) continue
       let o
@@ -72,7 +81,7 @@ for (const root of [join(homedir(), '.claude', 'projects'), join(homedir(), '.co
       }
       const text = typedPrompt(o)?.trimStart()
       const at = Date.parse(o.timestamp ?? '')
-      if (!text?.startsWith(PANEL) || !within(at)) continue
+      if (!text?.startsWith(PANEL) || !(at >= panelFrom && at < until)) continue
       panelSaid.set(o.timestamp + text, { at, text })
     }
   }
@@ -82,19 +91,11 @@ const panel = [...panelSaid.values()].map(({ at, text }) => {
   return { at, kind, ref: text.slice(PANEL.length).trim().split(/\s+/)[0] }
 })
 const panelAnswers = panel.filter((p) => PANEL_ANSWERS.has(p.kind))
-
-function whereThisHoldWasAnswered(resolve) {
-  const earlier = earlierInTheThread.all(resolve.re, resolve.at).map((row) => ({ at: row.created_at, ...JSON.parse(row.data) }))
-  const holdOpenedAfter = earlier.findLast(carries('nawaban-resolve'))?.at ?? -Infinity
-  if (earlier.some((m) => m.at > holdOpenedAfter && carries('nawaban-web-answer')(m))) return 'web'
-  const ref = shownRefOf(resolve.re)
-  if (panelAnswers.some((p) => p.ref === ref && p.at > holdOpenedAfter && p.at <= resolve.at)) return 'panel'
-  return 'conversation'
-}
+const answeredOnThePanel = ({ resolve, openedAfter }) => panelAnswers.some((p) => p.ref === shownRefOf(resolve.re) && p.at > openedAfter && p.at <= resolve.at)
 
 const webAnswers = messages.filter(carries('nawaban-web-answer'))
-const resolves = messages.filter(carries('nawaban-resolve'))
-const resolvedInConversation = resolves.filter((m) => whereThisHoldWasAnswered(m) === 'conversation')
+const resolvedInConversation = holds.filter((h) => !h.answeredOnTheWeb && !answeredOnThePanel(h))
+const panelInWindow = panel.filter((p) => within(p.at))
 const inbox = messages.filter((m) => m.re === null && m.channel.startsWith('inbox/') && carries('nawaban-inbox')(m))
 
 const logged = (() => {
@@ -133,12 +134,12 @@ console.log(
       window: { since: new Date(since).toISOString(), until: new Date(until).toISOString() },
       answers: {
         web: webAnswers.length,
-        panel: panelAnswers.length,
+        panel: panelInWindow.filter((p) => PANEL_ANSWERS.has(p.kind)).length,
         inspector: 0,
         conversation: resolvedInConversation.length,
       },
       resolves: resolves.length,
-      panel: countBy(panel, (p) => p.kind),
+      panel: countBy(panelInWindow, (p) => p.kind),
       inbox: { written: inbox.length, toTask: inbox.filter((m) => m.labels?.inbox === 'done' && m.labels?.task).length, stillOpen: inbox.filter((m) => m.labels?.inbox === 'open').length },
       counted: { since: logged[0]?.at ?? null, lines: inWindow.length },
       hooks,

@@ -30,6 +30,8 @@ it('counts where the decision-maker answered, the inbox, every guard and every n
   message(12, null, 'shop', BEFORE, 'native, no key')
   message(13, 12, 'shop', IN + 2, fenced('nawaban-resolve@1', { words: 'D' }))
   message(14, 1, 'shop', IN + 9, fenced('nawaban-resolve@1', { words: 'next round, in talk' }))
+  message(15, null, 'shop', BEFORE, 'answered on the panel before the window', { key: 'SHOP-5' })
+  message(16, 15, 'shop', IN + 3, fenced('nawaban-resolve@1', { words: 'E' }))
   message(9, 3, 'shop', IN, 'prose naming json#nawaban-resolve@1 is no answer')
   message(10, null, 'inbox/shop', IN, 'x\n\n' + fenced('nawaban-inbox@1', { words: 'x' }), { inbox: 'done', task: 'SHOP-4' })
   message(11, null, 'inbox/shop', IN, 'y\n\n' + fenced('nawaban-inbox@1', { words: 'y' }), { inbox: 'open' })
@@ -59,6 +61,7 @@ it('counts where the decision-maker answered, the inbox, every guard and every n
       typed(IN, '[决策者经面板] 待决未就绪（不满足就绪标准），请按待决策项格式重写：SHOP-3'),
       typed(IN, '[决策者经面板] SHOP-3 选 A', { isSidechain: true }),
       typed(BEFORE, '[决策者经面板] SHOP-3 选 A'),
+      typed(IN - 5000, '[决策者经面板] SHOP-5 选 E'),
       JSON.stringify({ type: 'user', timestamp: at(IN), message: { content: [{ type: 'tool_result', content: '[决策者经面板] SHOP-3 选 A' }] } }),
     ].join('\n'),
   )
@@ -70,7 +73,7 @@ it('counts where the decision-maker answered, the inbox, every guard and every n
   )
   const counted = JSON.parse(out)
   expect(counted.answers).toEqual({ web: 1, panel: 2, inspector: 0, conversation: 2 })
-  expect(counted.resolves).toBe(5)
+  expect(counted.resolves).toBe(6)
   expect(counted.panel).toEqual({ pick: 1, reply: 1, incomplete: 1 })
   expect(counted.inbox).toEqual({ written: 2, toTask: 1, stillOpen: 1 })
   expect(counted.counted).toEqual({ since: at(BEFORE), lines: 6 })
