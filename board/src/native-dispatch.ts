@@ -15,6 +15,7 @@ import { key, live, profile, resolve, sessionProfile } from './tasks.ts'
 const PROJECTS_ON_THE_NATIVE_DISPATCH = ['nawaban']
 const CLOSED_STATES = ['completed', 'canceled', 'failed']
 const TERMINAL_NAME_CHARS = 32
+const MERGE_LINE_OF_THE_NATIVE_MERGE = MERGE_LINE.replace('nawaban merge <PR 号>', 'nawaban merge <PR 号> --native')
 const MODEL_WHEN_NONE_IS_NAMED = 'opus'
 const ENV_NAMING_THIS_BOARD_NOT_ITS_TOKEN = ['NAWABAN_BOARD_DIR', 'NAWABAN_BOARD_PORT', 'BOARD_URL']
 const INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES = 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false'
@@ -41,7 +42,7 @@ const briefFor = (ref: string, id: string, as: string, wt: Worktree, brief: stri
   [
     ...(rules ? [readFirst(rules)] : []),
     `任务：${ref}（vb read ${id} --limit 500 看全文和全部历史。环境里 BOARD_PROFILE=${as} 是你的看板身份，票已指派给它：先 vb tasks claim ${id} --lease 1h，进展 vb reply ${id} -- '<一句>'，决定和链接照 nawaban 技能记）`,
-    `worktree：${wt.path}（分支 ${wt.branch}，${wt.from}；只在这里改，只在 ${wt.branch} 上提交和开 PR，不另开分支）。${MERGE_LINE}`,
+    `worktree：${wt.path}（分支 ${wt.branch}，${wt.from}；只在这里改，只在 ${wt.branch} 上提交和开 PR，不另开分支）。${MERGE_LINE_OF_THE_NATIVE_MERGE}`,
     ...(rules ? [KICKOFF_OVERRIDES_WORKER_RULES] : []),
     brief,
     `验收：${ACCEPTED_BY_THE_BODY}`,

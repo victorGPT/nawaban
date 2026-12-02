@@ -22,7 +22,7 @@ disable-model-invocation: true
 
 默认 `nawaban dispatch <票>`，一票一个新 worker，自己不持票；要新 worker 知道的先记到票上。它自己接原票的分支、PR 和报告。
 
-nawaban 自己的票加 `--native`：建 worktree、把票指派给新会话的身份 `cc-<会话号前 8 位>`、起 agent 并在环境里带 `BOARD_PROFILE`，worker 直接用 `vb` 领票和记事件。它不接原票的 PR 和报告，只接本地 `wt/<票>` 分支上的提交，不收 `--to`、`--name`、`--agent`；要这些就不加。
+nawaban 自己的票加 `--native`：建 worktree、把票指派给新会话的身份 `cc-<会话号前 8 位>`、起 agent 并在环境里带 `BOARD_PROFILE`，worker 直接用 `vb` 领票和记事件。它不接原票的 PR 和报告，只接本地 `wt/<票>` 分支上的提交，不收 `--to`、`--name`、`--agent`；要这些就不加。它派出的 worker 收尾跑 `nawaban merge <PR> --native`：五道闸和旧版一样，合后用原生 `vb tasks complete` 关票，`--dry-run` 只判闸不合。
 
 - 上一个还持票 → 让它停手，跑 dispatch 打印的 `release`。
 - 它有搬不动的未提交改动或在跑的进程 → 只有这时 `--to <终端>` 续用。

@@ -241,11 +241,11 @@ const claim: Alias = async (argv) => {
   if (!held) await sayOnGithubToo(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task, 'claim', as + (terminal() ? `（hc ${terminal()}）` : ''), said)
 }
 
-async function completeAsItsHolder(task: MessageView, say: Say = unsaid, completed: Step = quietly(say)) {
+async function completeAsItsHolder(task: MessageView, say: Say = unsaid, completed: Step = quietly(say), result?: string) {
   const as = profile()
   const held = refuseHeldByAnother(task, as, '等持票的 worker 自己关，或等它的租约过期')
   if (!held) await claimUpstream(task, as, say)
-  await completed(['tasks', 'complete', task.id, '--as', as])
+  await completed(['tasks', 'complete', task.id, ...(result ? [result] : []), '--as', as])
   await forgetTheClaimOf(task.id, say)
   await wantStateOnGithubToo(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task, 'completed', say)
 }
@@ -303,7 +303,7 @@ const close: Alias = async (argv) => {
   return cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(task, !!values.json)
 }
 
-export const closeDone = async (ref: string) => completeAsItsHolder(await resolve(ref))
+export const closeDone = async (ref: string, result?: string) => completeAsItsHolder(await resolve(ref), unsaid, quietly(unsaid), result)
 
 export const profilesTheHookSessionMayHold = (session: string) => (['cx', 'agy', 'cc'] as const).map((agent) => sessionProfile(agent, session))
 
