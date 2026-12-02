@@ -23,7 +23,7 @@ description: "nawaban 看板就是 issue tracker。发 spec 和票、找可开�
 - **停手、做了选择、开了 PR** → 记 `note`、`decision`、`link` 事件，格式见 [events.md](events.md)。交还前先记 `note`。
 - **要人答或要人动手** → 只有决策者能定的记 `ask` 卡，编排者走 [ask](../orchestrator/SKILL.md#ask只有决策者能定)。要事实或要人做事，先在对话里问，再记 `wait`；答了用自己的话记 `resolve`。写法见 [events.md](events.md)。
 - **PR 开了** → 仓库 `origin/main` 上有 `scripts/merge.sh` 的，跑 `scripts/merge.sh <PR>`，`nawaban merge` 会拒合，合完照下一条收尾。没有的，持票的 worker 在自己 worktree 跑 `nawaban merge <PR>`，它合并、关票，worker 由巡检收。退出 3 是检查还在跑，过会儿重跑；拒合的理由记在票上，改完重跑。改了 `.md` 以外文件的 PR 要一条点名 head commit（≥7 位）的 `<reviewer> review：无挡…` 或 `<模型>（effort）评审结论：无挡…` 评论，之后再 push 要重审。云端 Codex 的 state 说有没解决的发现时，它每条下面都要有一条 `不挡：<理由>` 回复。nawaban 自己的票，PR 改到用户能看到的（`web/`、`herdr/`、`install.sh`，`.md` 和测试除外），还要没领过、没被派过这张票的另一个会话真跑一遍，由它记 `note`：首行 `真跑：PASS|PASS+NOTES|FAIL <head sha>`，下面 `改前：`、`改后：` 各一行证据。换 head 重跑。
-- **没走 merge 的合并** → 记 `pr:` 链接后 `vb tasks complete <id> --as <身份>`；作废见 [events.md](events.md#作废)。板上误关的票重开不了，新建一张，在旧票记 `note "重开为 <新票>"`；同步到 GitHub 的仓库（`github-sync.json`）里 issue #N 就是票 `<PROJECT>-<N>`，误关可以 `vb label <id> github-state-wanted=open`。
+- **没走 merge 的合并** → 记 `pr:` 链接后 `vb tasks complete <id> --as <身份>`；作废见 [events.md](events.md#作废)。板上误关的票重开不了，新建一张，在旧票记 `note "重开为 <新票>"`；同步到 GitHub 的仓库（`github-sync.json`）里 issue #N 就是票 `<PROJECT>-<N>`，误关的重开见 [events.md](events.md#推到-github-的仓库)。
 - **票在推到 GitHub 的仓库里** → 多几步，见 [events.md](events.md#推到-github-的仓库)，不做 GitHub 上看不到。
 - **派活** → `nawaban dispatch <票>`。worker 用 `nawaban tell <票> "<一行>"` 回报，送不到就在票上记 `回报未送达：<那行>`。
 - **看 KR** → `nawaban okr`，它不跑 eval，并和一周前比。`okr.toml` 的 KR 可写 `min_n`（量法报的 `n=…` 或 `a/b 人` 不到就显示人数不够）和 `version`（量法变了手动加一，读数重新起算）。

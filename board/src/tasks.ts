@@ -271,9 +271,9 @@ async function cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(task: Messa
   }
 }
 
-async function reopenOnGithub(task: MessageView) {
+async function reopenOnGithub(task: MessageView, json: boolean) {
   if (!(await wantStateOnGithubToo(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task, 'open', said))) throw new Refused(`${key(task)} 不是推到 GitHub 的 issue 票：板上的票关了不重开，要接着做就新开一张`)
-  process.stdout.write(`✓ 记下：联网时在 GitHub 上重开 ${key(task)}，轮询拉回来后开一张新票接过票号\n`)
+  process.stdout.write(json ? `${JSON.stringify({ reopen: task.id })}\n` : `✓ 记下：联网时在 GitHub 上重开 ${key(task)}，轮询拉回来后开一张新票接过票号\n`)
 }
 
 export const NOTHING_REGISTERED = 'KR 影响不再登记'
@@ -290,7 +290,7 @@ const close: Alias = async (argv) => {
   if (!ref || positionals.length !== 1 || ways !== 1) throw new Refused('用法：nawaban close <票> (--done | --cancelled | --reopen)', 2)
   if (values.kr) sayNothingIsRegistered()
   const task = await found(ref)
-  if (values.reopen) return reopenOnGithub(task)
+  if (values.reopen) return reopenOnGithub(task, !!values.json)
   if (values.done) return completeAsItsHolder(task, said, shown(!!values.json))
   return cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(task, shown(!!values.json))
 }

@@ -13,7 +13,7 @@ vb reply <id> --as <身份> '{"kind":"pr","ref":"<url>"}' --schema nawaban-link@
 - 链接的 `kind`：`pr`、`commit`、`artifact`、`adr`。
 - `ask`：`vb tasks block <id> "<一个决定>" --kind awaiting_approval --as <身份>`，再回复卡 `--schema nawaban-ask@1`，字段同 [ask](../orchestrator/SKILL.md#ask只有决策者能定) 的卡，不带 `ticket`。
 - `wait`：`vb tasks block <id> "<一行问题>" --kind needs_input --as <身份>`，再 `vb reply <id> --as <身份> -- "等你：<一行问题>"`。
-- `resolve`：`vb reply <id> '{"words":"<结论>"}' --schema nawaban-resolve@1`，再 `vb tasks unblock <id>`；`wait` 的票再 `vb tasks assign <id> <挂起它的身份>`。
+- `resolve`：`vb reply <id> '{"words":"<结论>"}' --schema nawaban-resolve@1`；`wait` 的票先 `vb tasks assign <id> <挂起它的身份>`，免得解开时被别人领走；最后 `vb tasks unblock <id>`。
 
 ## 作废
 
@@ -25,4 +25,4 @@ vb reply <id> --as <身份> '{"kind":"pr","ref":"<url>"}' --schema nawaban-link@
 
 - 认领或交还之后，另回一条 `vb reply <id> --label github-push=claim -- "<身份>"`（交还写 `release`）。`tasks claim` 本身不收这个标签。
 - 事件回复加 `--label github-push=<note|decision|link|ask|resolve>`，`wait` 不加。
-- 关票后 `vb label <id> github-state-wanted=completed`，作废写 `not_planned`，误关重开写 `open`。
+- 关票后 `vb label <根> github-state-wanted=completed`，作废写 `not_planned`，误关重开写 `open`。`<根>` 是票的 `issue-root` label，没有这个 label 就是票自己的 `<id>`。

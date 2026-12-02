@@ -18,7 +18,7 @@ How to use the board (rules, verbs, events, triage) is in the `nawaban` skill, [
 
 ## Old verbs
 
-These `nawaban` verbs still run for now: each prints the `vb` lines it runs, then runs them. Copy what they print. `<id>` is the ticket's board number, the `#<id>` that `vb tasks --state all --label key=<KEY>` prints; `<profile>` is the agent prefix and the first 8 characters of the session id, such as `cc-1a2b3c4d`. In a repository whose issues are pushed to GitHub (`push` in `github-sync.json`), the extra steps marked *push* are what make the claim, the event or the close show on the issue.
+These `nawaban` verbs still run for now: each prints the `vb` lines it runs, then runs them. Copy what they print. `<id>` is the ticket's board number, the `#<id>` that `vb tasks --state all --label key=<KEY>` prints; `<profile>` is the agent prefix and the first 8 characters of the session id, such as `cc-1a2b3c4d`. In a repository whose issues are pushed to GitHub (`push` in `github-sync.json`), the extra steps marked *push* are what make the claim, the event or the close show on the issue. `<root>` is the ticket's `issue-root` label when it has one, else its own `<id>`.
 
 | Old verb | `vb` |
 | --- | --- |
@@ -30,13 +30,13 @@ These `nawaban` verbs still run for now: each prints the `vb` lines it runs, the
 | `block <KEY> <BY>` | `vb tasks needs <id> <its needs>… <id of BY>` |
 | `claim <KEY>` | `vb tasks claim <id> --as <profile> --lease 1h`, `vb label <id> terminal=<hc terminal>`; *push*: `vb reply <id> --label github-push=claim -- '<profile>'` |
 | `claim <KEY> --release` | `vb tasks release <id> --as <profile>`, `vb label <id> --unset terminal --unset progress --unset progress.at`; *push*: `vb reply <id> --label github-push=release -- '<profile>'` |
-| `close <KEY> --done` | `vb tasks complete <id> --as <profile>` (claim it first if no one holds it), then unset the labels as for release; *push*: `vb label <id> github-state-wanted=completed` |
-| `close <KEY> --cancelled` | `vb tasks cancel <id> cancelled`, then for each task waiting on it `vb tasks needs <waiting id> <its other needs>…` (`--none` when it has no other); *push*: `vb label <id> github-state-wanted=not_planned` |
-| `close <KEY> --reopen` | *push* only: `vb label <id> github-state-wanted=open` |
+| `close <KEY> --done` | `vb tasks complete <id> --as <profile>` (claim it first if no one holds it), then unset the labels as for release; *push*: `vb label <root> github-state-wanted=completed` |
+| `close <KEY> --cancelled` | `vb tasks cancel <id> cancelled`, then for each task waiting on it `vb tasks needs <waiting id> <its other needs>…` (`--none` when it has no other); *push*: `vb label <root> github-state-wanted=not_planned` |
+| `close <KEY> --reopen` | *push* only: `vb label <root> github-state-wanted=open` |
 | `event <KEY> note <text>` | `vb reply <id> -- '<text>'`, with `--as <profile>` for a `真跑：` verdict so `merge` knows who ran it; *push*: add `--label github-push=note` |
 | `event <KEY> decision\|link` | `vb reply <id> '<json>' --schema nawaban-decision@1\|nawaban-link@1`; *push*: `--label github-push=decision\|link` |
 | `event <KEY> ask …` | `vb tasks block <id> '<decision>' --kind awaiting_approval --as <profile>` while you hold it, `vb reply <id> '<card json>' --schema nawaban-ask@1` |
 | `event <KEY> wait <q>` | `vb tasks block <id> '<q>' --kind needs_input --as <profile>` while you hold it, `vb reply <id> --as <profile> -- '等你：<q>'` |
-| `event <KEY> resolve <words>` | `vb reply <id> '{"words":"<words>"}' --schema nawaban-resolve@1`, `vb tasks unblock <id>`; after a wait, `vb tasks assign <id> <profile that waited>` |
+| `event <KEY> resolve <words>` | `vb reply <id> '{"words":"<words>"}' --schema nawaban-resolve@1`; after a wait, `vb tasks assign <id> <profile that waited>` before the unblock, so no one else claims it in between; then `vb tasks unblock <id>` |
 
 The block shapes are in [`skills/nawaban/events.md`](../../skills/nawaban/events.md).
