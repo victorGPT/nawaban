@@ -71,3 +71,11 @@ def test_outside_herdr_another_session_passes(tmp_path):
 
 def test_outside_herdr_an_undeclared_project_passes(tmp_path):
     assert _outside_herdr(tmp_path, None) is None
+
+
+def test_each_verdict_is_counted_where_the_board_lives_without_changing_it(tmp_path):
+    (tmp_path / "board").mkdir()
+    assert _hook(tmp_path, BROKEN_BLOCK)["decision"] == "block"
+    assert _hook(tmp_path, QUESTION) is None
+    counted = [json.loads(line) for line in (tmp_path / "board" / "counts.jsonl").read_text().splitlines()]
+    assert [(c["hook"], c["blocked"]) for c in counted] == [("ask-guard", True), ("ask-guard", False)]

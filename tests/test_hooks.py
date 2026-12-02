@@ -114,6 +114,21 @@ def test_other_hc_commands_pass():
         assert _guard(cmd).returncode == 0, cmd
 
 
+def test_each_guard_that_runs_is_counted_with_its_verdict_and_repository(tmp_path):
+    board = tmp_path / "board"; board.mkdir()
+    repo = tmp_path / "shop"; subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    env = {**os.environ, "NAWABAN_BOARD_DIR": str(board)}
+    guard = lambda command: subprocess.run(["sh", str(GUARD)], input=json.dumps({"cwd": str(repo), "tool_input": {"command": command}}), env=env, capture_output=True, text=True).returncode
+    assert (guard("hc label t5 role=orchestrator"), guard("hc ls --json"), guard("ls")) == (2, 0, 0)
+    counted = [json.loads(line) for line in (board / "counts.jsonl").read_text().splitlines()]
+    assert [(c["hook"], c["blocked"], c["repo"]) for c in counted] == [("role-label", True, "shop"), ("retire-guard", False, "shop")]
+
+
+def test_no_count_is_written_where_no_board_lives(tmp_path):
+    assert _guard("hc label t5 role=orchestrator").returncode == 2
+    assert not list(tmp_path.rglob("counts.jsonl"))
+
+
 COMMENT_GUARD = HOOK.parent / "pre-tool.sh"
 
 

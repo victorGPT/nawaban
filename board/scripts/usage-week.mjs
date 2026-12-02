@@ -1,0 +1,142 @@
+import { createReadStream, readdirSync, readFileSync, statSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { parseArgs } from 'node:util'
+
+const DAY_MS = 86400e3
+const PANEL = '[决策者经面板]'
+const PANEL_KINDS = [
+  ['pick', / 选 /],
+  ['reply', / 答复：/],
+  ['decided', / 已定，/],
+  ['unclear', / 背景不够/],
+  ['incomplete', /待决未就绪|卡片不全/],
+  ['capture', / 收件箱：/],
+]
+const PANEL_ANSWERS = new Set(['pick', 'reply', 'decided'])
+const EXIT_NAMES = { 0: 'done', 1: 'refused', 2: 'misused', 3: 'waiting' }
+
+const { values } = parseArgs({ options: { since: { type: 'string' }, until: { type: 'string' }, days: { type: 'string', default: '7' } } })
+const until = values.until ? Date.parse(values.until) : Date.now()
+const since = values.since ? Date.parse(values.since) : until - Number(values.days) * DAY_MS
+const within = (ms) => ms >= since && ms < until
+const dir = process.env.NAWABAN_BOARD_DIR ?? join(homedir(), '.nawaban', 'board')
+
+const carries = (schema) => (m) => new RegExp('^```json#' + schema + '@\\d+$', 'm').test(m.text)
+const db = new DatabaseSync(join(dir, 'local.db'), { readOnly: true })
+const messages = db
+  .prepare('select id, re, channel, data from board_messages where deleted = 0 and created_at >= ? and created_at < ?')
+  .all(since, until)
+  .map((row) => ({ id: row.id, re: row.re, channel: row.channel, ...JSON.parse(row.data) }))
+const rootOf = db.prepare('select data from board_messages where id = ?')
+const keyOf = (id) => {
+  const row = rootOf.get(id)
+  return row ? (JSON.parse(row.data).labels?.key ?? null) : null
+}
+
+function* transcripts(root) {
+  let names
+  try {
+    names = readdirSync(root)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const path = join(root, name)
+    const s = statSync(path, { throwIfNoEntry: false })
+    if (s?.isDirectory()) yield* transcripts(path)
+    else if (name.endsWith('.jsonl') && s && s.mtimeMs >= since) yield path
+  }
+}
+
+const typedPrompt = (o) => {
+  if (o.type === 'event_msg' && o.payload?.type === 'user_message') return o.payload.message
+  if (o.type !== 'user' || o.isSidechain) return null
+  const c = o.message?.content
+  return typeof c === 'string' ? c : Array.isArray(c) ? (c.find((p) => p.type === 'text')?.text ?? null) : null
+}
+
+const panelSaid = new Map()
+for (const root of [join(homedir(), '.claude', 'projects'), join(homedir(), '.codex', 'sessions')]) {
+  for (const file of transcripts(root)) {
+    for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
+      if (!line.includes(PANEL)) continue
+      let o
+      try {
+        o = JSON.parse(line)
+      } catch {
+        continue
+      }
+      const text = typedPrompt(o)?.trimStart()
+      const at = Date.parse(o.timestamp ?? '')
+      if (!text?.startsWith(PANEL) || !within(at)) continue
+      panelSaid.set(o.timestamp + text, { at, text })
+    }
+  }
+}
+const panel = [...panelSaid.values()].map(({ text }) => {
+  const kind = PANEL_KINDS.find(([, test]) => test.test(text))?.[0] ?? 'other'
+  return { kind, ref: text.slice(PANEL.length).trim().split(/\s+/)[0] }
+})
+const panelAnswerRefs = panel.filter((p) => PANEL_ANSWERS.has(p.kind)).map((p) => p.ref)
+const namedByThePanel = (key) => key !== null && panelAnswerRefs.some((ref) => ref === key || (ref.startsWith('#') && key.endsWith('-' + ref.slice(1))))
+
+const webAnswers = messages.filter(carries('nawaban-web-answer'))
+const answeredOnTheWeb = new Set(webAnswers.map((m) => m.re))
+const resolves = messages.filter(carries('nawaban-resolve'))
+const resolvedWithoutWebOrPanel = resolves.filter((m) => !answeredOnTheWeb.has(m.re) && !namedByThePanel(keyOf(m.re)))
+const inbox = messages.filter((m) => m.re === null && m.channel.startsWith('inbox/') && carries('nawaban-inbox')(m))
+
+const logged = (() => {
+  try {
+    return readFileSync(join(dir, 'counts.jsonl'), 'utf8').split('\n').filter(Boolean).flatMap((line) => {
+      try {
+        return [JSON.parse(line)]
+      } catch {
+        return []
+      }
+    })
+  } catch {
+    return []
+  }
+})()
+const inWindow = logged.filter((c) => within(Date.parse(c.at)))
+const countBy = (rows, keyOf) => rows.reduce((out, row) => ({ ...out, [keyOf(row)]: (out[keyOf(row)] ?? 0) + 1 }), {})
+const hooks = {}
+for (const c of inWindow.filter((c) => c.hook)) {
+  const h = (hooks[c.hook] ??= { fired: 0, blocked: 0, repos: {} })
+  h.fired++
+  if (c.blocked) h.blocked++
+  h.repos[c.repo ?? '?'] = (h.repos[c.repo ?? '?'] ?? 0) + 1
+}
+const native = {}
+for (const c of inWindow.filter((c) => c.native)) {
+  const n = (native[c.native] ??= { runs: 0, exits: {} })
+  const exit = EXIT_NAMES[c.exit] ?? String(c.exit)
+  n.runs++
+  n.exits[exit] = (n.exits[exit] ?? 0) + 1
+}
+
+console.log(
+  JSON.stringify(
+    {
+      window: { since: new Date(since).toISOString(), until: new Date(until).toISOString() },
+      answers: {
+        web: webAnswers.length,
+        panel: panel.filter((p) => PANEL_ANSWERS.has(p.kind)).length,
+        inspector: 0,
+        conversation: resolvedWithoutWebOrPanel.length,
+      },
+      resolves: resolves.length,
+      panel: countBy(panel, (p) => p.kind),
+      inbox: { written: inbox.length, toTask: inbox.filter((m) => m.labels?.inbox === 'done' && m.labels?.task).length, stillOpen: inbox.filter((m) => m.labels?.inbox === 'open').length },
+      counted: { since: logged[0]?.at ?? null, lines: inWindow.length },
+      hooks,
+      native,
+    },
+    null,
+    2,
+  ),
+)
