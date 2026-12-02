@@ -165,7 +165,7 @@
   - 所以方案 B 是双向门，前提是新 `dispatch` 把 `BOARD_PROFILE` 设成会话身份。
   - 切真库前先跑 `nawaban backup`。
   - 同一个库里有 roubao 的 486 个线程。换板进程和改动词会同时影响 roubao 的 worker，迁移第 2 步的别名期就是为它留的，roubao 自己的 `scripts/merge.sh` 不动。还有两件只在 roubao 上有：
-    - roubao 的票多是 GitHub 导入的，主人是 `board:client`。原生 `vb tasks assign` 指派后，worker 用原生 `vb tasks claim` 领不到（`assigned to another profile`，实测）。旧版 `claim` 会先放回公共池再领，能领到。新 `dispatch` 要照旧版这么做。
+    - roubao 的票多是 GitHub 导入的，owner 是 `board:client`。原生 `vb tasks assign` 指派后，worker 用原生 `vb tasks claim` 领不到（`assigned to another profile`，实测）。旧版 `claim` 会先放回公共池再领，能领到。新 `dispatch` 要照旧版这么做。
     - roubao 在 `github-sync.json` 的 `push` 里。旧版 `claim`、`close` 会把认领和关闭推回 GitHub issue，原生 `vb tasks claim/complete` 不会，原生期间关的票 GitHub 上还开着（读代码推断，`github-push.ts:162-166`，没验）。roubao 切真库前，关票要么留在旧版 `close`，要么新脚本补上这一步。
 - 怎么迁：
   1. 0.57.0 的升级已合（#275）。
