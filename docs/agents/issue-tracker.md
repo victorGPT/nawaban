@@ -31,12 +31,12 @@ These `nawaban` verbs still run for now: each prints the `vb` lines it runs, the
 | `claim <KEY>` | `vb tasks claim <id> --as <profile> --lease 1h`, `vb label <id> terminal=<hc terminal>`; *push*: `vb reply <id> --label github-push=claim -- '<profile>'` |
 | `claim <KEY> --release` | `vb tasks release <id> --as <profile>`, `vb label <id> --unset terminal --unset progress --unset progress.at`; *push*: `vb reply <id> --label github-push=release -- '<profile>'` |
 | `close <KEY> --done` | `vb tasks complete <id> --as <profile>` (claim it first if no one holds it), then unset the labels as for release; *push*: `vb label <id> github-state-wanted=completed` |
-| `close <KEY> --cancelled` | `vb tasks cancel <id> cancelled`, then `vb tasks needs <each waiting id> <its other needs>…`; *push*: `vb label <id> github-state-wanted=not_planned` |
+| `close <KEY> --cancelled` | `vb tasks cancel <id> cancelled`, then for each task waiting on it `vb tasks needs <waiting id> <its other needs>…` (`--none` when it has no other); *push*: `vb label <id> github-state-wanted=not_planned` |
 | `close <KEY> --reopen` | *push* only: `vb label <id> github-state-wanted=open` |
-| `event <KEY> note <text>` | `vb reply <id> -- '<text>'`; *push*: add `--label github-push=note` |
+| `event <KEY> note <text>` | `vb reply <id> -- '<text>'`, with `--as <profile>` for a `真跑：` verdict so `merge` knows who ran it; *push*: add `--label github-push=note` |
 | `event <KEY> decision\|link` | `vb reply <id> '<json>' --schema nawaban-decision@1\|nawaban-link@1`; *push*: `--label github-push=decision\|link` |
-| `event <KEY> ask …` | `vb tasks block <id> '<decision>' --kind awaiting_approval`, `vb reply <id> '<card json>' --schema nawaban-ask@1` |
-| `event <KEY> wait <q>` | `vb tasks block <id> '<q>' --kind needs_input`, `vb reply <id> -- '等你：<q>'` |
+| `event <KEY> ask …` | `vb tasks block <id> '<decision>' --kind awaiting_approval --as <profile>` while you hold it, `vb reply <id> '<card json>' --schema nawaban-ask@1` |
+| `event <KEY> wait <q>` | `vb tasks block <id> '<q>' --kind needs_input --as <profile>` while you hold it, `vb reply <id> --as <profile> -- '等你：<q>'` |
 | `event <KEY> resolve <words>` | `vb reply <id> '{"words":"<words>"}' --schema nawaban-resolve@1`, `vb tasks unblock <id>`; after a wait, `vb tasks assign <id> <profile that waited>` |
 
 The block shapes are in [`skills/nawaban/events.md`](../../skills/nawaban/events.md).
