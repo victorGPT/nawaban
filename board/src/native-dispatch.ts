@@ -113,6 +113,7 @@ export function dispatchNatively(argv: string[]): Promise<number> {
     const assignedAsBefore = await assignedBeforeTheWorkerCanClaim(task, as, root, wt)
     const address = await startedElseUndone(root, wt, name, ['env', ...env, 'claude', '-n', workerTitle(task.text.split('\n')[0]!, key(task)), '--session-id', session, '--model', model, `/pstack:poteto-mode ${brief}`], assignedAsBefore)
     await recordedAfterTheHandover(address, key(task), async () => {
+      await quietly(said)(['label', task.id, `terminal=${address}`])
       await board().as(profile()).reply(task.id, block('nawaban-dispatch@2', { worker: name, terminal: address, accept: ACCEPTED_BY_THE_BODY, orchestrator: orch, agent: 'claude', model }))
       if (checks.length) await board().as(profile()).reply(task.id, `${CHECKS_NOTE}${JSON.stringify(checks)}`)
     })

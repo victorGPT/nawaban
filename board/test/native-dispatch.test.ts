@@ -72,7 +72,7 @@ const profileStarted = (hc: string) => /BOARD_PROFILE=(cc-[0-9a-f]{8}) .* --sess
 it('starts the worker under a fresh session whose profile alone may claim the ticket, and records the dispatch', async () => {
   const id = await newTask('N-GO')
   const r = await dispatchFromTheOrchestrator(['N-GO', '--native', '--brief', 'do it'])
-  expect([r.code, r.stderr]).toEqual([0, `vb tasks assign ${id} ${profileStarted(r.hc)![1]}\n`])
+  expect([r.code, r.stderr]).toEqual([0, `vb tasks assign ${id} ${profileStarted(r.hc)![1]}\nvb label ${id} terminal=t99\n`])
   const [, as, session] = profileStarted(r.hc)!
   expect(as).toBe(`cc-${session!.slice(0, 8)}`)
   expect(r.hc).not.toContain('BOARD_TOKEN')
@@ -85,6 +85,7 @@ it('starts the worker under a fresh session whose profile alone may claim the ti
   await vbAs(as!, 'reply', id, '--', '进展')
   const read = (await vb({}, 'read', id)).stdout
   expect(read).toContain(`claimed by ${as} via victor`)
+  expect(read).toContain('terminal=t99')
   expect(read).toMatch(/cc-aaaa1111 via victor .*\n\s+data nawaban-dispatch@2 · \{"worker":"n-go","terminal":"t99","accept":"照票正文的完成标准逐条贴证据；做不到的写天花板和原因","orchestrator":"torch","agent":"claude","model":"opus"\}/)
   expect(read).toMatch(new RegExp(`${as} via victor .*\\n\\s+进展`))
 })
@@ -93,7 +94,7 @@ it('puts a ticket another principal owns back in the pool, so the worker can cla
   const { task } = await team.tasks.create('nawaban', { text: `N-SYNCED\n\n${CRITERIA}`, labels: { key: 'N-SYNCED' } })
   expect(task.task?.owner).toBe('board:client')
   const r = await dispatchFromTheOrchestrator(['N-SYNCED', '--native'])
-  expect([r.code, r.stderr]).toEqual([0, `vb tasks assign ${task.id} --pool\n`])
+  expect([r.code, r.stderr]).toEqual([0, `vb tasks assign ${task.id} --pool\nvb label ${task.id} terminal=t99\n`])
   await vbAs(profileStarted(r.hc)![1]!, 'tasks', 'claim', task.id)
 })
 
