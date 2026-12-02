@@ -6,6 +6,7 @@ import { githubSyncConfig, recordPush } from './github-sync-status.ts'
 import { githubAccountOf } from './github-account.ts'
 import { reposReadOnEveryUseSoEditsNeedNoRestart } from './repos.ts'
 import { Refused } from './said.ts'
+import { unsaid, type Say } from './native.ts'
 import { requestsLetInBetweenStretches } from './turns.ts'
 
 type Person = ReturnType<typeof board>
@@ -142,8 +143,9 @@ export async function writeForGithub(person: Person, channel: string, repo: stri
   return person.reply(root.id, text)
 }
 
-export async function wantState(person: Person, channel: string, repo: string, issue: number, wanted: WantedState) {
+export async function wantState(person: Person, channel: string, repo: string, issue: number, wanted: WantedState, say: Say = unsaid) {
   const root = await rootOrRefusal(person, channel, repo, issue)
+  say(['label', root.id, `${WANTED_STATE}=${wanted}`])
   await person.label(root.id, { set: { [WANTED_STATE]: wanted } })
   if (wanted !== 'open') await closeTaskOfRootHere(person, root, wanted)
 }
@@ -155,13 +157,15 @@ export async function refuseAClaimGithubAssignedToSomeoneElse(person: Person, di
   await refuseAClaimOnAnIssueAssignedToSomeoneElse(root, pushed.repo, pushed.issue, async () => (await pushAccountOf(dir, task.channel)).account)
 }
 
-export async function sayOnGithubToo(person: Person, dir: string, task: MessageView, kind: 'claim' | 'release', text: string) {
-  if (await githubIssuePushedFrom(dir, task)) await person.reply(task.id, { text, labels: { [PUSH_AS_KIND]: kind } })
+export async function sayOnGithubToo(person: Person, dir: string, task: MessageView, kind: 'claim' | 'release', text: string, say: Say = unsaid) {
+  if (!(await githubIssuePushedFrom(dir, task))) return
+  say(['reply', task.id, '--label', `${PUSH_AS_KIND}=${kind}`, '--', text])
+  await person.reply(task.id, { text, labels: { [PUSH_AS_KIND]: kind } })
 }
 
-export async function wantStateOnGithubToo(person: Person, dir: string, task: MessageView, wanted: WantedState) {
+export async function wantStateOnGithubToo(person: Person, dir: string, task: MessageView, wanted: WantedState, say: Say = unsaid) {
   const pushed = await githubIssuePushedFrom(dir, task)
-  if (pushed) await wantState(person, task.channel, pushed.repo, pushed.issue, wanted)
+  if (pushed) await wantState(person, task.channel, pushed.repo, pushed.issue, wanted, say)
   return pushed !== null
 }
 

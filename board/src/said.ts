@@ -12,6 +12,14 @@ export class Refused extends Error {
   }
 }
 
+export class NativeRefused extends Error {
+  code: number
+  constructor(code: number) {
+    super('')
+    this.code = code
+  }
+}
+
 export type Said = { done: string; more?: string; json: object } | { shown: string; json: object; exit?: typeof EXIT.waiting }
 
 const BEFORE_POSITIONALS_ONLY = '--'
@@ -40,6 +48,7 @@ function say(json: boolean, said: Said): number {
 }
 
 function refusal(json: boolean, error: unknown): number {
+  if (error instanceof NativeRefused) return error.code
   const code = exitOf(error)
   const why = whyOf(error)
   const next = error instanceof Refused ? error.next : undefined
@@ -61,7 +70,7 @@ async function stdoutMutedWhile<T>(work: () => Promise<T>): Promise<{ value: T; 
   }
 }
 
-const withJson = (argv: string[]) => {
+export const withJson = (argv: string[]) => {
   const at = argv.indexOf(BEFORE_POSITIONALS_ONLY)
   return at < 0 ? [...argv, '--json'] : [...argv.slice(0, at), '--json', ...argv.slice(at)]
 }

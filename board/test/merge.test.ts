@@ -590,7 +590,6 @@ it('claims the ticket given with --to with claim --ready, never one in the pool,
   expect(await holderOf(id)).toMatch(/\+cc-bbbb2222$/)
   expect((await team.thread(id)).message.labels.terminal).toBe('t7h')
   const closed = await exec('node', [CLI, 'close', 'C-POOL', '--done'], { cwd: repo, env: { ...process.env, BOARD_URL: url, BOARD_TOKEN: SECRET, XDG_CONFIG_HOME: tmp, NAWABAN_BOARD_DIR: join(tmp, 'board'), CLAUDE_CODE_SESSION_ID: 'bbbb2222-0000', HC_TERMINAL_ID: '' } })
-  expect(closed.stdout).toBe('✓ 关了 C-POOL（做完）\n')
   expect(await stateOf(id)).toBe('completed')
   expect((await claimReadyIn(repo, ['--project', 'claim-pool'])).code).toBe(1)
   expect(await holderOf(pooled)).toBeNull()

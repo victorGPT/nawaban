@@ -46,13 +46,13 @@ def address_of(terminal: str) -> str | None:
 
 
 def claims_held_on_the_board() -> list[dict]:
-    r = subprocess.run(["node", str(BOARD_CLI), "list", "--json"], capture_output=True, text=True, timeout=BOARD_TIMEOUT_SECONDS)
+    r = subprocess.run(["node", str(BOARD_CLI), "board", "tasks", "--state", "claimed", "--limit", "500", "--json"],
+                       capture_output=True, text=True, timeout=BOARD_TIMEOUT_SECONDS)
     if r.returncode != 0:
         raise RuntimeError(f"板读不到:{r.stderr.strip()}")
     now = dt.datetime.now(dt.timezone.utc)
-    return [t for t in json.loads(r.stdout)["tasks"]
-            if t["task"].get("state") == "claimed"
-            and dt.datetime.fromisoformat(t["task"]["claim"]["until"].replace("Z", "+00:00")) > now]
+    claimed = [t["message"] for t in json.loads(r.stdout)["tasks"]]
+    return [t for t in claimed if dt.datetime.fromisoformat(t["task"]["claim"]["until"].replace("Z", "+00:00")) > now]
 
 
 def refusal_text(held: list[tuple[str, str]]) -> str:

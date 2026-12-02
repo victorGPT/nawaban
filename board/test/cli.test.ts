@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -17,14 +17,13 @@ const SESSION = 'aaaa1111-0000-0000-0000-000000000000'
 const NOTHING_LISTENS_HERE = 'http://127.0.0.1:9/api/board'
 const HELP_LINES_AT_MOST = 24
 const HELP_COLUMNS_AT_MOST = 80
-const TEN_VERBS = ['status', 'show', 'list', 'okr', 'create', 'claim', 'event', 'close', 'dispatch', 'merge']
+const EVERYDAY_VERBS = ['okr', 'dispatch', 'merge', 'status', 'show', 'list', 'create', 'claim', 'event', 'close', 'block']
 const EVERY_STEP_STARTS_A_NODE = { timeout: 60_000 }
 const MINUTES_A_ONE_HOUR_RENEWAL_ADDS_PAST_A_TEN_MINUTE_LEASE = 40
 let team: ReturnType<typeof board>
 let server: Awaited<ReturnType<typeof listen>>
 let env: Record<string, string> = {}
 let boardDir = ''
-let shimDir = ''
 
 beforeAll(async () => {
   server = await listen((request) => team.fetch(request), 0)
@@ -34,10 +33,6 @@ beforeAll(async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'nawaban-cli-'))
   boardDir = join(tmp, 'board')
   await mkdir(boardDir)
-  shimDir = join(tmp, 'bin')
-  await mkdir(shimDir)
-  await writeFile(join(shimDir, 'nawaban'), `#!/bin/sh\nexec node ${CLI} "$@"\n`)
-  await chmod(join(shimDir, 'nawaban'), 0o755)
   env = {
     PATH: process.env.PATH!,
     HOME: tmp,
@@ -57,14 +52,6 @@ function nawaban(argv: string[], { input = '', more = {}, cwd }: { input?: strin
     child.stdin!.end(input)
   })
 }
-function nawabanAsTheShellRunsIt(commandLine: string) {
-  return new Promise<{ code: number; out: string; err: string }>((resolve) => {
-    const child = execFile('sh', ['-c', `nawaban ${commandLine}`], { env: { ...env, PATH: `${shimDir}:${env.PATH}` } }, (error, out, err) =>
-      resolve({ code: error ? Number(error.code) : 0, out, err }),
-    )
-    child.stdin!.end()
-  })
-}
 const succeeds = async (...argv: string[]) => {
   const r = await nawaban(argv)
   expect(r.code, `${argv.join(' ')}: ${r.err}`).toBe(0)
@@ -73,16 +60,15 @@ const succeeds = async (...argv: string[]) => {
 const columnsCountingWideCharactersAsTwo = (line: string) => [...line].reduce((n, c) => n + (/[\p{Script=Han}\u3000-\u303f\uff00-\uff60]/u.test(c) ? 2 : 1), 0)
 const verbsListedIn = (help: string) => [...help.matchAll(/^ {2}(\S+)/gm)].map((m) => m[1]!)
 const hintedCommand = (err: string) => /^已照做，下次写：nawaban (.+)$/m.exec(err)?.[1]
-const wholeHintedCommand = (err: string) => /^已照做，下次写：nawaban ([\s\S]+)\n$/.exec(err)?.[1]
 
-it('fits the help on one screen and lists the ten everyday verbs', EVERY_STEP_STARTS_A_NODE, async () => {
+it('fits the help on one screen and lists the everyday verbs, the ones moving to vb last', EVERY_STEP_STARTS_A_NODE, async () => {
   const { out } = await succeeds('--help')
   const lines = out.trimEnd().split('\n')
   expect(lines.length).toBeLessThanOrEqual(HELP_LINES_AT_MOST)
   expect(lines.filter((line) => columnsCountingWideCharactersAsTwo(line) > HELP_COLUMNS_AT_MOST)).toEqual([])
-  expect(verbsListedIn(out)).toEqual(TEN_VERBS)
+  expect(verbsListedIn(out)).toEqual(EVERYDAY_VERBS)
   for (const same of [[], ['-h'], ['help']]) expect((await succeeds(...same)).out).toBe(out)
-  expect(verbsListedIn((await succeeds('help', 'more')).out)).toEqual(['retire', 'tell', 'block', 'share', 'web', 'serve', 'hook', 'backup', 'json', 'board'])
+  expect(verbsListedIn((await succeeds('help', 'more')).out)).toEqual(['retire', 'tell', 'share', 'web', 'serve', 'hook', 'backup', 'json', 'board'])
 })
 
 it("answers every verb's --help without reaching a board", EVERY_STEP_STARTS_A_NODE, async () => {
@@ -104,8 +90,8 @@ it('runs each everyday verb that needs only the board on a fresh board', EVERY_S
   await succeeds('claim', 'C1')
   await succeeds('event', 'C1', 'note', '已完成：建票')
   expect((await succeeds('show', 'C1')).out).toContain('已完成：建票')
-  expect((await succeeds('list', '--project', 'p1')).out).toMatch(/^C1 +claimed +一张票$/m)
-  expect((await succeeds('status', '--project', 'p1')).out).toContain('C1 一张票')
+  expect((await succeeds('list', '--project', 'p1')).out).toMatch(/claimed +一张票/)
+  expect((await succeeds('status', '--project', 'p1')).out).toMatch(/claimed +一张票/)
   await succeeds('close', 'C1', '--done')
   expect((await succeeds('show', 'C1')).out).toContain('completed')
 })
@@ -120,28 +106,28 @@ it('takes the project of the repository it runs in for create and status, and st
   await writeFile(join(homeBoard, 'repos.json'), JSON.stringify({ 'p-home': repo }))
   const at = (cwd: string) => ({ cwd, more: { NAWABAN_BOARD_DIR: homeBoard } })
   expect((await nawaban(['create', 'H-IN', '--priority', 'P2', '--title', '在仓库里建'], at(repo))).code).toBe(0)
-  expect((await succeeds('show', 'H-IN')).out).toContain('project     p-home')
+  expect(JSON.parse((await succeeds('show', 'H-IN', '--json')).out).message.channel).toBe('p-home')
   await succeeds('create', 'H-ELSE', '--priority', 'P2', '--title', '别的项目', '--project', 'p-else')
   const refused = await nawaban(['create', 'H-OUT', '--priority', 'P2', '--title', '不在仓库里'], at(outside))
   expect(refused.code).toBe(2)
   expect(refused.err).toContain('加 --project')
   const inRepo = await nawaban(['status'], at(repo))
-  expect(inRepo.out).toMatch(/^p-home 进行中的事/)
-  expect(inRepo.out).toContain('H-IN 在仓库里建')
-  expect(inRepo.out).not.toContain('H-ELSE')
+  expect(inRepo.err).toBe('vb tasks p-home --limit 500\n')
+  expect(inRepo.out).toContain('在仓库里建')
+  expect(inRepo.out).not.toContain('别的项目')
   const elsewhere = await nawaban(['status'], at(outside))
-  expect(elsewhere.out).toMatch(/^看板 进行中的事/)
-  expect(elsewhere.out).toContain('H-ELSE 别的项目')
-  const listed = JSON.parse((await nawaban(['list', '--json'], at(repo))).out) as { tasks: { channel: string }[] }
-  expect(listed.tasks.map((t) => t.channel)).toEqual(expect.arrayContaining(['p-home', 'p-else']))
+  expect(elsewhere.err).toBe('vb tasks --limit 500\n')
+  expect(elsewhere.out).toContain('别的项目')
+  const listed = JSON.parse((await nawaban(['list', '--json'], at(repo))).out) as { tasks: { message: { channel: string } }[] }
+  expect(listed.tasks.map((t) => t.message.channel)).toEqual(expect.arrayContaining(['p-home', 'p-else']))
 })
 
-it('says there is no such verb, lists the ten, and leaves the board alone', async () => {
+it('says there is no such verb, lists the everyday ones, and leaves the board alone', async () => {
   for (const word of ['bogus', 'toString', '--as']) {
     const r = await nawaban([word, 'x'])
     expect(r.code).toBe(2)
     expect(r.err).toContain(`✗ 没有动词 ${word}`)
-    expect(verbsListedIn(r.err)).toEqual(TEN_VERBS)
+    expect(verbsListedIn(r.err)).toEqual(EVERYDAY_VERBS)
   }
 })
 
@@ -150,30 +136,27 @@ it('prints under status what index printed, and points index at status', EVERY_S
   const status = await succeeds('status', '--project', 'p2')
   const index = await succeeds('index', '--project', 'p2')
   expect(index.out).toBe(status.out)
-  expect(status.err).toBe('')
+  expect(status.err).toBe('vb tasks p2 --limit 500\n')
   expect(hintedCommand(index.err)).toBe('status --project p2')
 })
 
-it('prints every event of a ticket under show --all, and only the latest without it', EVERY_STEP_STARTS_A_NODE, async () => {
+it('prints every event of a ticket under show, oldest first, and takes the old --all', EVERY_STEP_STARTS_A_NODE, async () => {
   await succeeds('create', 'A1', '--priority', 'P2', '--title', '事件多', '--project', 'p-all')
   for (const n of [1, 2, 3]) await succeeds('event', 'A1', 'note', `第 ${n} 条\n第二行 ${n}`)
-  const brief = (await succeeds('show', 'A1')).out
-  expect(brief).toContain('第 3 条')
-  expect(brief).not.toContain('第 1 条')
-  const every = (await succeeds('show', 'A1', '--all')).out
-  expect(every).toMatch(/events {6}3\n/)
+  const every = (await succeeds('show', 'A1')).out
   expect(every.indexOf('第 1 条')).toBeLessThan(every.indexOf('第 2 条'))
-  expect(every).toContain('    第二行 3')
-  expect((JSON.parse((await succeeds('show', 'A1', '--all', '--json')).out) as { events: unknown[] }).events).toHaveLength(3)
+  expect(every.indexOf('第 2 条')).toBeLessThan(every.indexOf('第 3 条'))
+  expect(every).toContain('第二行 3')
+  expect((JSON.parse((await succeeds('show', 'A1', '--all', '--json')).out) as { replies: unknown[] }).replies).toHaveLength(3)
 })
 
 it('turns an inbox item into a ticket in its project and marks it done, once', EVERY_STEP_STARTS_A_NODE, async () => {
   const item = await team.post(inboxChannel('p-inbox'), { text: inboxItemText('面板加夜间模式'), labels: INBOX_OPEN })
   const made = await succeeds('create', 'IN-1', '--priority', 'P2', '--title', '夜间模式', '--inbox', item.id)
-  expect(made.out).toBe(`✓ 建票 IN-1：夜间模式（收件箱 ${item.id} 已处理）\n`)
-  const shown = (await succeeds('show', 'IN-1')).out
-  expect(shown).toContain('project     p-inbox')
-  expect(shown).toContain('面板加夜间模式')
+  expect(made.err).toContain(`vb label ${item.id} inbox=done task=IN-1\n`)
+  const { message } = JSON.parse((await succeeds('show', 'IN-1', '--json')).out) as { message: { channel: string; text: string } }
+  expect(message.channel).toBe('p-inbox')
+  expect(message.text).toContain('面板加夜间模式')
   expect((await team.thread(item.id)).message.labels).toMatchObject({ inbox: 'done', task: 'IN-1' })
   const again = await nawaban(['create', 'IN-2', '--priority', 'P2', '--title', '再转一次', '--inbox', item.id])
   expect([again.code, again.err]).toEqual([1, expect.stringContaining(`收件箱里没有开着的条目 ${item.id}`)])
@@ -191,8 +174,8 @@ it('refuses to reopen a ticket closed done or cancelled, so a mistaken close tak
     await succeeds('create', key, '--priority', 'P2', '--title', '关错了', '--project', 'p-reopen')
     await succeeds('claim', key)
     await succeeds('close', key, how)
-    const { task } = JSON.parse((await succeeds('show', key, '--json')).out) as { task: { id: string } }
-    const reopen = await nawaban(['board', 'tasks', 'reopen', task.id])
+    const { message } = JSON.parse((await succeeds('show', key, '--json')).out) as { message: { id: string } }
+    const reopen = await nawaban(['board', 'tasks', 'reopen', message.id])
     expect(reopen.code).not.toBe(0)
     expect(reopen.out + reopen.err).toMatch(/Can't reopen task #\d+\. It's finished\./)
     await succeeds('create', `${key}-AGAIN`, '--priority', 'P2', '--title', '关错了，重开', '--project', 'p-reopen')
@@ -252,8 +235,7 @@ it('records each of the five kinds written as event <票> <类> [正文]', EVERY
     ['ask', '发不发？', ...ASK_CARD],
     ['resolve', '发'],
   ]) {
-    const r = await succeeds('event', 'E1', ...argv)
-    expect(r.err, argv[0]).toBe('')
+    await succeeds('event', 'E1', ...argv)
   }
   expect(await repliesOf('E1')).toEqual(['已完成：一', 'nawaban-decision@1', 'nawaban-link@1', 'nawaban-ask@1', 'nawaban-resolve@1'])
 })
@@ -263,14 +245,14 @@ it('takes every KR declaration written the old way and keeps none of it', EVERY_
   expect((await succeeds('claim', 'E-OLDKR', '--o', 'O', '--kr', 'K=toward', '--change', 'measure')).err).toContain('KR 影响不再登记')
   for (const argv of [['impact', '--o', '无'], ['impact', '--o', 'O', '--kr', 'K=hold'], ['result', '--kr', 'K=96 实测']]) expect((await succeeds('event', 'E-OLDKR', ...argv)).out).toContain('KR 影响不再登记')
   await succeeds('event', 'E-OLDKR', 'result', '跑完了')
-  expect((await succeeds('close', 'E-OLDKR', '--done', '--kr', 'K=96 实测')).out).toContain('关了 E-OLDKR')
+  expect((await succeeds('close', 'E-OLDKR', '--done', '--kr', 'K=96 实测')).err).toContain('KR 影响不再登记')
   expect(await repliesOf('E-OLDKR')).toEqual(['跑完了'])
 })
 
 it('reads the body from stdin on -, and after --, a body starting with - included', EVERY_STEP_STARTS_A_NODE, async () => {
   await succeeds('create', 'E2', '--priority', 'P2', '--title', '正文从哪来', '--project', 'p5')
   const fromStdin = await nawaban(['event', 'E2', 'note', '-'], { input: '- 已完成：从标准输入\n' })
-  expect([fromStdin.code, fromStdin.err]).toEqual([0, ''])
+  expect(fromStdin.code).toBe(0)
   await succeeds('event', 'E2', 'note', '--', '- 已完成：在 -- 之后')
   expect(await repliesOf('E2')).toEqual(['- 已完成：从标准输入', '- 已完成：在 -- 之后'])
   const file = join(boardDir, 'body.md')
@@ -289,7 +271,7 @@ it('waits out a board that is restarting, so a verb run meanwhile still lands', 
   const back = await listen((request) => team.fetch(request), port)
   const r = await restarting
   back.close()
-  expect([r.code, r.err]).toEqual([0, ''])
+  expect([r.code, r.err]).toEqual([0, "vb tasks create p5 --label key=R1 --label priority=P2 --idempotency-key R1 -- '重启时建的票'\n"])
   expect((await succeeds('show', 'R1')).out).toContain('重启时建的票')
 })
 
@@ -304,25 +286,19 @@ it('puts a positional body into the task create makes, and reads - from stdin th
   expect((await succeeds('show', 'E11')).out).toContain('从文件读的正文')
 })
 
-it('runs the old --kind and --body, names the new form, and that form runs with no hint', EVERY_STEP_STARTS_A_NODE, async () => {
+it('still runs the old --kind and --body', EVERY_STEP_STARTS_A_NODE, async () => {
   await succeeds('create', 'E5', '--priority', 'P2', '--title', '旧写法', '--project', 'p5')
   for (const old of [
     ['event', 'E5', '--kind', 'note', '--body', '两个 词', '--as', 'cc-aaaa1111'],
     ['event', 'E5', '--kind', 'link', '--body', 'pr:https://github.com/acme/web/pull/2'],
     ['event', 'E5', '--kind', 'decision', '--by', 'user', '--body', "决定：it's\n背景：q\n否决方案：r"],
     ['event', 'E5', '--kind=note', '--body=- 以减号开头'],
-    ['create', 'E6', '--priority', 'P2', '--title', '旧建票', '--body', '旧的正文', '--project', 'p5'],
   ]) {
-    const r = await succeeds(...old)
-    const hint = wholeHintedCommand(r.err)
-    expect(hint, old.join(' ')).toBeDefined()
-    const again = await nawabanAsTheShellRunsIt(hint!)
-    expect([again.code, again.err], hint).toEqual([0, ''])
+    await succeeds(...old)
   }
-  expect(await repliesOf('E5')).toEqual([
-    '两个 词', '两个 词', 'nawaban-link@1', 'nawaban-link@1', 'nawaban-decision@1', 'nawaban-decision@1', '- 以减号开头', '- 以减号开头',
-  ])
-  expect(hintedCommand((await succeeds('event', 'E5', '--kind', 'note', '--body', 'x')).err)).toBe('event E5 note x')
+  expect(await repliesOf('E5')).toEqual(['两个 词', 'nawaban-link@1', 'nawaban-decision@1', '- 以减号开头'])
+  await succeeds('create', 'E6', '--priority', 'P2', '--title', '旧建票', '--body', '旧的正文', '--project', 'p5')
+  expect((await succeeds('show', 'E6')).out).toContain('旧的正文')
 })
 
 it('refuses the same thing given twice and differently, as a usage error', EVERY_STEP_STARTS_A_NODE, async () => {

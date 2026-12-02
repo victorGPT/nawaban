@@ -4,12 +4,12 @@ import { text } from 'node:stream/consumers'
 import { userInfo } from 'node:os'
 import { board, type MessageView } from '@vercel/board'
 import { createApp } from '@vercel/board/cli'
-import { answer, upstreamAnswer, orRefusal, Refused, type Said } from './said.ts'
+import { upstreamAnswer, orRefusal, Refused } from './said.ts'
+import { quietly, said, shown, unsaid, type Say, type Step } from './native.ts'
 import { projectOfThisRepository } from './repos.ts'
 import { isTier, TIER_MEANING, tierOf, tiersRaisedToWhatTheyBlock, type Tier } from './priority.ts'
 import { labelsOfLive, LIVE_LABELS, liveOfLabels, type Held, type Live } from './progress.ts'
-import { optionWordsBut, pointAt, withBody } from './hint.ts'
-import { markInboxItemTurnedInto, openInboxItem } from './page.ts'
+import { INBOX_DONE, markInboxItemTurnedInto, openInboxItem } from './page.ts'
 import { EVENTS_THAT_END_A_CLAIM } from './views.ts'
 import { refuseAClaimGithubAssignedToSomeoneElse, sayOnGithubToo, wantStateOnGithubToo } from './github-push.ts'
 import { boardDirAsConfiguredWhenAsked } from './host.ts'
@@ -89,13 +89,20 @@ export async function bodyFrom(positional: string | undefined, flag: string | un
 
 export const row = (m: MessageView) => `${key(m)}  ${state(m).padEnd(9)}  ${title(m)}`
 
-type Verb = (argv: string[]) => Promise<Said>
+type Alias = (argv: string[]) => Promise<void>
 
-const create: Verb = async (argv) => {
-  const { values, positionals, tokens } = parseArgs({
+async function found(ref: string) {
+  const task = await resolve(ref)
+  if (task.labels.key === ref) said(['tasks', '--state', 'all', '--label', `key=${ref}`])
+  return task
+}
+
+const asLabels = (labels: Record<string, string>) => Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`])
+
+const create: Alias = async (argv) => {
+  const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    tokens: true,
     options: {
       title: { type: 'string' },
       body: { type: 'string' },
@@ -110,56 +117,45 @@ const create: Verb = async (argv) => {
       json: { type: 'boolean' },
     },
   })
-  const [keyAsPostIdSoCreatingAgainAnswersTheSameTask, bodyWord, ...extra] = positionals
-  if (!keyAsPostIdSoCreatingAgainAnswersTheSameTask || extra.length || !values.title) {
+  const [ticket, bodyWord, ...extra] = positionals
+  if (!ticket || extra.length || !values.title) {
     throw new Refused('用法：nawaban create <票> --title <标题> --priority P0|P1|P2 [--kr <KR>] [正文] [--parent <票>] [--project <项目>] [--blocked-by <票>]… [--lane <泳道>] [--inbox <条目>]', 2)
   }
   const priority = values.priority?.toUpperCase()
   if (!isTier(priority)) throw new Refused(`--priority 必填，写 P0、P1 或 P2${values.priority ? `，不是 ${values.priority}` : ''}`, 2, TIER_MEANING)
   if (priority !== 'P1' && values.kr !== undefined) throw new Refused(`--kr 只跟 P1 一起用，${priority} 不写 KR`, 2, TIER_MEANING)
-  const item = values.inbox === undefined ? null : await openInboxItem(personOwningEveryTaskTheirProfilesMade(), values.inbox)
-  if (item && (await all({ state: 'all', label: { key: keyAsPostIdSoCreatingAgainAnswersTheSameTask } })).length) {
-    throw new Refused(`已经有票 ${keyAsPostIdSoCreatingAgainAnswersTheSameTask}，收件箱条目不转进旧票`, 1, '换一个没用过的票号')
-  }
+  const team = personOwningEveryTaskTheirProfilesMade()
+  const item = values.inbox === undefined ? null : await openInboxItem(team, values.inbox)
+  if (item && (await all({ state: 'all', label: { key: ticket } })).length) throw new Refused(`已经有票 ${ticket}，收件箱条目不转进旧票`, 1, '换一个没用过的票号')
   const body = (await bodyFrom(bodyWord, values.body, values['body-file'])) ?? item?.words
-  if (values.body !== undefined) pointAt(withBody(['create', keyAsPostIdSoCreatingAgainAnswersTheSameTask], values.body, optionWordsBut(tokens, ['body'])))
-  const parent = values.parent ? await resolve(values.parent) : null
+  const parent = values.parent ? await found(values.parent) : null
   const project = values.project ?? parent?.channel ?? item?.project ?? (await projectOfThisRepository(boardDirAsConfiguredWhenAsked()))
   if (!project) throw new Refused(`不知道建在哪个项目：${process.cwd()} 不在 repos.json 的任何仓库里`, 2, '加 --project <项目>，或给一个有项目的 --parent')
-  const needs = await Promise.all((values['blocked-by'] ?? []).map(async (b) => (await resolve(b)).id))
-  const { task } = await personOwningEveryTaskTheirProfilesMade().tasks.create(project, {
-    id: keyAsPostIdSoCreatingAgainAnswersTheSameTask,
-    text: body ? `${values.title}\n\n${body}` : values.title,
-    labels: { key: keyAsPostIdSoCreatingAgainAnswersTheSameTask, priority, ...(values.kr ? { 'priority-kr': values.kr.trim() } : {}), ...(parent ? { parent: key(parent) } : {}) },
-    needs,
-  })
-  if (values.lane) await personOwningEveryTaskTheirProfilesMade().label(task.id, { set: { lane: values.lane } })
-  if (item) await markInboxItemTurnedInto(personOwningEveryTaskTheirProfilesMade(), item.id, key(task))
-  const notes = [values.lane && `泳道 ${values.lane}`, item && `收件箱 ${item.id} 已处理`].filter(Boolean)
-  return { done: `建票 ${key(task)}：${title(task)}${notes.length ? `（${notes.join('，')}）` : ''}`, json: { task } }
+  const needs = await Promise.all((values['blocked-by'] ?? []).map(async (b) => (await found(b)).id))
+  const labels = { key: ticket, priority, ...(values.kr ? { 'priority-kr': values.kr.trim() } : {}), ...(parent ? { parent: key(parent) } : {}), ...(values.lane ? { lane: values.lane } : {}) }
+  const text = body ? `${values.title}\n\n${body}` : values.title
+  await shown(!!values.json)(['tasks', 'create', project, ...asLabels(labels), ...needs.flatMap((id) => ['--needs', id]), '--idempotency-key', ticket, '--', text])
+  if (!item) return
+  said(['label', item.id, ...asLabels({ ...INBOX_DONE, task: ticket }).filter((word) => word !== '--label')])
+  await markInboxItemTurnedInto(team, item.id, ticket)
 }
 
-const block: Verb = async (argv) => {
-  const { positionals } = parseArgs({ args: argv, allowPositionals: true, options: { json: { type: 'boolean' } } })
+const block: Alias = async (argv) => {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { json: { type: 'boolean' } } })
   const [ref, by] = positionals
   if (!ref || !by || positionals.length !== 2) throw new Refused('用法：nawaban block <票> <挡它的票>', 2)
-  const [task, blocker] = await Promise.all([resolve(ref), resolve(by)])
-  const needs = [...new Set([...(task.task?.needs ?? []), blocker.id])]
-  const updated = await personOwningEveryTaskTheirProfilesMade().tasks.needs(task.id, needs)
-  return { done: `${key(task)} 被 ${key(blocker)} 挡住`, json: { task: updated } }
+  const task = await found(ref)
+  const blocker = await found(by)
+  await shown(!!values.json)(['tasks', 'needs', task.id, ...new Set([...(task.task?.needs ?? []), blocker.id])])
 }
 
-const list: Verb = async (argv) => {
+const list: Alias = async (argv) => {
   const { values } = parseArgs({
     args: argv,
     options: { project: { type: 'string' }, parent: { type: 'string' }, frontier: { type: 'boolean' }, json: { type: 'boolean' } },
   })
-  const tasks = await all({
-    channel: values.project,
-    state: values.frontier ? 'ready' : 'open',
-    label: values.parent ? { parent: values.parent } : undefined,
-  })
-  return { shown: tasks.map(row).join('\n') || '没有票', json: { tasks } }
+  const parent = values.parent ? ['--label', `parent=${values.parent}`] : []
+  await shown(!!values.json)(['tasks', ...(values.project ? [values.project] : []), '--state', values.frontier ? 'ready' : 'open', ...parent, '--limit', String(PAGE)])
 }
 
 const REPLIES_PAGE = 500
@@ -175,50 +171,25 @@ export async function everyReplyOf(id: string): Promise<MessageView[]> {
   }
 }
 
-const indentedUnderItsHead = (text: string) => text.replace(/\n/g, '\n    ')
-const eventLine = (m: MessageView) => `  ${m.createdAt}  ${m.author?.handle ?? '?'}  ${indentedUnderItsHead(m.text)}`
-
-const show: Verb = async (argv) => {
+const show: Alias = async (argv) => {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { all: { type: 'boolean' }, json: { type: 'boolean' } } })
   const [ref] = positionals
-  if (!ref || positionals.length !== 1) throw new Refused('用法：nawaban show <票> [--all]', 2)
-  const task = await resolve(ref)
-  const team = personOwningEveryTaskTheirProfilesMade()
-  const [needs, downstream, summary] = await Promise.all([
-    Promise.all((task.task?.needs ?? []).map((id) => team.thread(id, { limit: 1 }).then((t) => t.message))),
-    all({ state: 'all', needs: task.id }),
-    team.threads({ re: task.id, limit: 1 }),
-  ])
-  const events = values.all ? (await everyReplyOf(task.id)).filter((m) => !m.deleted) : null
-  const latest = summary.threads[0]?.last ?? null
-  const claim = live(task)
-  const lines = [
-    row(task),
-    task.text.split('\n').slice(2).join('\n').trim() || undefined,
-    '',
-    `  project     ${task.channel}`,
-    task.labels.parent && `  parent      ${task.labels.parent}`,
-    `  priority    ${[tierOf(task.labels), task.labels['priority-kr']].filter(Boolean).join(' · ')}`,
-    `  holder      ${claim ? `${profileViaUser(claim.actor)} · until ${claim.until}` : 'none'}`,
-    claim && task.labels.terminal && `  terminal    ${task.labels.terminal}`,
-    task.task?.blocked && `  held        ${JSON.stringify(task.task.blocked)}`,
-    `  blocked by  ${needs.map((m) => `${key(m)} ${state(m)}`).join(', ') || 'nothing'}`,
-    `  downstream  ${downstream.map((m) => `${key(m)} ${state(m)}`).join(', ') || 'nothing'}`,
-    `  latest      ${latest ? `${latest.author?.handle ?? '?'} · ${latest.createdAt}  ${latest.text.split('\n')[0]}` : 'nothing yet'}`,
-  ]
-  const everyEvent = events ? ['', `  events      ${events.length}`, ...events.map(eventLine)] : []
-  return { shown: [...lines, ...everyEvent].filter((l) => typeof l === 'string').join('\n'), json: { task, needs, downstream, latest, ...(events ? { events } : {}) } }
+  if (!ref || positionals.length !== 1) throw new Refused('用法：nawaban show <票>', 2)
+  await shown(!!values.json)(['read', (await found(ref)).id, '--limit', String(REPLIES_PAGE)])
 }
 
 const terminal = () => (process.env.CLAUDE_CODE_SESSION_ID ? process.env.HC_TERMINAL_ID : undefined)
 
-export async function labelTerminalThePanelReadsWhileClaimed(taskId: string) {
+export async function labelTerminalThePanelReadsWhileClaimed(taskId: string, say: Say = unsaid) {
   const t = terminal()
+  say(['label', taskId, ...(t ? [`terminal=${t}`] : ['--unset', 'terminal'])])
   await personOwningEveryTaskTheirProfilesMade().label(taskId, t ? { set: { terminal: t } } : { unset: ['terminal'] })
 }
 
-export async function forgetTheClaimOf(taskId: string) {
-  await personOwningEveryTaskTheirProfilesMade().label(taskId, { unset: ['terminal', ...LIVE_LABELS] })
+export async function forgetTheClaimOf(taskId: string, say: Say = unsaid) {
+  const labels = ['terminal', ...LIVE_LABELS]
+  say(['label', taskId, ...labels.flatMap((label) => ['--unset', label])])
+  await personOwningEveryTaskTheirProfilesMade().label(taskId, { unset: labels })
 }
 
 function refuseHeldByAnother(task: MessageView, as: string, next: string) {
@@ -227,20 +198,20 @@ function refuseHeldByAnother(task: MessageView, as: string, next: string) {
   return held
 }
 
-async function claimUpstream(task: MessageView, as: string): Promise<{ task: MessageView }> {
+async function claimUpstream(task: MessageView, as: string, say: Say = unsaid, claimed: Step = quietly(say)) {
   const owner = task.task?.owner
   const keptForMe = task.task?.for === `${owner}+${as}`
   const keptUnderAnotherPrincipalsNameNoClaimOfMineMatches = keptForMe && owner !== ((await upstreamAnswer(['whoami'])) as { principal: string }).principal
-  if (keptUnderAnotherPrincipalsNameNoClaimOfMineMatches) await upstreamAnswer(['tasks', 'assign', task.id, '--pool'])
+  if (keptUnderAnotherPrincipalsNameNoClaimOfMineMatches) await quietly(say)(['tasks', 'assign', task.id, '--pool'])
   try {
-    return (await upstreamAnswer(['tasks', 'claim', task.id, '--as', as, '--lease', LEASE])) as { task: MessageView }
+    await claimed(['tasks', 'claim', task.id, '--as', as, '--lease', LEASE])
   } catch (error) {
-    if (keptUnderAnotherPrincipalsNameNoClaimOfMineMatches) await upstreamAnswer(['tasks', 'assign', task.id, as]).catch(() => undefined)
+    if (keptUnderAnotherPrincipalsNameNoClaimOfMineMatches) await quietly(say)(['tasks', 'assign', task.id, as]).catch(() => undefined)
     throw error
   }
 }
 
-const claim: Verb = async (argv) => {
+const claim: Alias = async (argv) => {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -248,31 +219,28 @@ const claim: Verb = async (argv) => {
   })
   const [ref] = positionals
   if (!ref || positionals.length !== 1) throw new Refused('用法：nawaban claim <票> [--release]', 2)
-  const task = await resolve(ref)
+  const task = await found(ref)
   const as = profile()
   if (values.release) {
-    const { task: released } = (await upstreamAnswer(['tasks', 'release', task.id, '--as', as])) as { task: MessageView }
-    await forgetTheClaimOf(task.id)
-    await sayOnGithubToo(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task, 'release', as)
-    return { done: `交还 ${key(task)}`, json: { task: released } }
+    await shown(!!values.json)(['tasks', 'release', task.id, '--as', as])
+    await forgetTheClaimOf(task.id, said)
+    await sayOnGithubToo(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task, 'release', as, said)
+    return
   }
   const held = refuseHeldByAnother(task, as, '等它交还，或让编排者改派')
   await refuseAClaimGithubAssignedToSomeoneElse(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task)
-  const { task: claimed } = await claimUpstream(task, as)
-  await labelTerminalThePanelReadsWhileClaimed(task.id)
-  if (!held) await sayOnGithubToo(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task, 'claim', as + (terminal() ? `（hc ${terminal()}）` : ''))
-  const until = claimed.task?.claim?.until
-  return { done: `认领 ${key(task)}${until ? `，租约到 ${clock(until)}` : ''}`, json: { task: claimed } }
+  await claimUpstream(task, as, said, shown(!!values.json))
+  await labelTerminalThePanelReadsWhileClaimed(task.id, said)
+  if (!held) await sayOnGithubToo(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task, 'claim', as + (terminal() ? `（hc ${terminal()}）` : ''), said)
 }
 
-async function completeAsItsHolder(team: ReturnType<typeof personOwningEveryTaskTheirProfilesMade>, task: MessageView): Promise<Said> {
+async function completeAsItsHolder(task: MessageView, say: Say = unsaid, completed: Step = quietly(say)) {
   const as = profile()
   const held = refuseHeldByAnother(task, as, '等持票的 worker 自己关，或等它的租约过期')
-  if (!held) await claimUpstream(task, as)
-  const { task: completed } = (await upstreamAnswer(['tasks', 'complete', task.id, '--as', as])) as { task: MessageView }
-  await forgetTheClaimOf(task.id)
-  await wantStateOnGithubToo(team, boardDirAsConfiguredWhenAsked(), task, 'completed')
-  return { done: `关了 ${key(task)}（做完）`, json: { task: completed } }
+  if (!held) await claimUpstream(task, as, say)
+  await completed(['tasks', 'complete', task.id, '--as', as])
+  await forgetTheClaimOf(task.id, say)
+  await wantStateOnGithubToo(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task, 'completed', say)
 }
 
 async function needsWithoutAnyCanceledSinceBoardTakesNone(team: ReturnType<typeof personOwningEveryTaskTheirProfilesMade>, down: MessageView, canceled: MessageView) {
@@ -284,14 +252,16 @@ async function needsWithoutAnyCanceledSinceBoardTakesNone(team: ReturnType<typeo
   return kept.filter((id) => id !== null)
 }
 
-async function cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(team: ReturnType<typeof personOwningEveryTaskTheirProfilesMade>, task: MessageView): Promise<Said> {
-  if (task.task?.state !== 'canceled') await team.tasks.cancel(task.id, 'cancelled')
-  await forgetTheClaimOf(task.id)
-  await wantStateOnGithubToo(team, boardDirAsConfiguredWhenAsked(), task, 'not_planned')
+async function cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(task: MessageView, canceled: Step) {
+  const team = personOwningEveryTaskTheirProfilesMade()
+  if (task.task?.state !== 'canceled') await canceled(['tasks', 'cancel', task.id, 'cancelled'])
+  await forgetTheClaimOf(task.id, said)
+  await wantStateOnGithubToo(team, boardDirAsConfiguredWhenAsked(), task, 'not_planned', said)
   const stillWaitingRerunFinishesThem: string[] = []
   for (const down of await all({ state: 'open', needs: task.id })) {
     try {
-      await team.tasks.needs(down.id, await needsWithoutAnyCanceledSinceBoardTakesNone(team, down, task))
+      const needs = await needsWithoutAnyCanceledSinceBoardTakesNone(team, down, task)
+      await quietly(said)(['tasks', 'needs', down.id, ...(needs.length ? needs : ['--none'])])
     } catch (error) {
       stillWaitingRerunFinishesThem.push(`${key(down)}（${(error as Error).message}）`)
     }
@@ -299,18 +269,17 @@ async function cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(team: Retur
   if (stillWaitingRerunFinishesThem.length) {
     throw new Refused(`作废了 ${key(task)}，但这些还在等它：${stillWaitingRerunFinishesThem.join('、')}`, 1, '等没人拿着它们时再跑一次')
   }
-  return { done: `作废 ${key(task)}，等它的票不再等`, json: { canceled: task.id } }
 }
 
-async function reopenOnGithub(team: ReturnType<typeof personOwningEveryTaskTheirProfilesMade>, task: MessageView): Promise<Said> {
-  if (!(await wantStateOnGithubToo(team, boardDirAsConfiguredWhenAsked(), task, 'open'))) throw new Refused(`${key(task)} 不是推到 GitHub 的 issue 票：板上的票关了不重开，要接着做就新开一张`)
-  return { done: `记下：联网时在 GitHub 上重开 ${key(task)}，轮询拉回来后开一张新票接过票号`, json: { reopen: task.id } }
+async function reopenOnGithub(task: MessageView) {
+  if (!(await wantStateOnGithubToo(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), task, 'open', said))) throw new Refused(`${key(task)} 不是推到 GitHub 的 issue 票：板上的票关了不重开，要接着做就新开一张`)
+  process.stdout.write(`✓ 记下：联网时在 GitHub 上重开 ${key(task)}，轮询拉回来后开一张新票接过票号\n`)
 }
 
 export const NOTHING_REGISTERED = 'KR 影响不再登记'
 export const sayNothingIsRegistered = () => process.stderr.write(`（${NOTHING_REGISTERED}，--o、--kr、--change 没记）\n`)
 
-const close: Verb = async (argv) => {
+const close: Alias = async (argv) => {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -320,14 +289,13 @@ const close: Verb = async (argv) => {
   const ways = [values.done, values.cancelled, values.reopen].filter(Boolean).length
   if (!ref || positionals.length !== 1 || ways !== 1) throw new Refused('用法：nawaban close <票> (--done | --cancelled | --reopen)', 2)
   if (values.kr) sayNothingIsRegistered()
-  const task = await resolve(ref)
-  const team = personOwningEveryTaskTheirProfilesMade()
-  if (values.reopen) return reopenOnGithub(team, task)
-  if (values.done) return completeAsItsHolder(team, task)
-  return cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(team, task)
+  const task = await found(ref)
+  if (values.reopen) return reopenOnGithub(task)
+  if (values.done) return completeAsItsHolder(task, said, shown(!!values.json))
+  return cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(task, shown(!!values.json))
 }
 
-export const closeDone = (ref: string) => close([ref, '--done'])
+export const closeDone = async (ref: string) => completeAsItsHolder(await resolve(ref))
 
 export const profilesTheHookSessionMayHold = (session: string) => (['cx', 'agy', 'cc'] as const).map((agent) => sessionProfile(agent, session))
 
@@ -421,13 +389,13 @@ const renew = async (argv: string[]): Promise<number> => {
   return lastFailureWhileEveryClaimStillGetsItsRenewal
 }
 
-const SAYING: Record<string, Verb> = { create, block, list, show, claim, close }
+const ALIASES: Record<string, Alias> = { create, block, list, show, claim, close }
 
 const LEFT_TO_THE_BOARDS_CLI = undefined
 
 export async function run(argv: string[]): Promise<number | undefined> {
   const [word, ...rest] = argv
   if (word === 'renew') return orRefusal(rest, () => renew(rest))
-  if (word === undefined || !Object.hasOwn(SAYING, word)) return LEFT_TO_THE_BOARDS_CLI
-  return answer(rest, () => SAYING[word]!(rest))
+  if (word === undefined || !Object.hasOwn(ALIASES, word)) return LEFT_TO_THE_BOARDS_CLI
+  return orRefusal(rest, () => ALIASES[word]!(rest).then(() => 0))
 }

@@ -420,7 +420,6 @@ it('assigns a ticket with --to to the worker running there, which alone may clai
     cwd: worktree,
     env: { ...process.env, BOARD_URL: url, BOARD_TOKEN: SECRET, XDG_CONFIG_HOME: tmp, NAWABAN_BOARD_DIR: tmp, CLAUDE_CODE_SESSION_ID: WORKER_SESSION, HC_TERMINAL_ID: '' },
   })
-  expect(closedByTheWorker.stdout).toBe('✓ 关了 LN-B（做完）\n')
   expect((await team.thread(second)).message.task?.state).toBe('completed')
 })
 
@@ -574,56 +573,11 @@ it('does not tell its own terminal when that is the orchestrator of another repo
   expect((await replies(id)).at(-1)?.text).toBe('回报未送达：完成 PR #10')
 })
 
-it('lists a worker in the main checkout by the ticket it holds, and leaves out a terminal there that holds none', async () => {
-  await mkdir(join(tmp, 'workers'), { recursive: true })
-  for (const [address, name] of [['t95', 'w-main'], ['t94', 'a-shell']]) {
-    await writeFile(join(tmp, 'workers', `${address}.json`), JSON.stringify({ state: 'live', name, cwd: repo, labels: {} }))
-  }
-  const id = await newTask('T-MAIN')
-  await note(id, block('nawaban-dispatch@2', { worker: 'w-main', terminal: 't95', accept: 'a', orchestrator: 'to1', agent: 'claude', model: 'opus' }))
-  const ls = `,{"address":"t95","state":"live","cwd":"${repo}"},{"address":"t94","state":"live","cwd":"${repo}"}`
-  const r = await nawabanInTheRepositoryAsWindowAaaa1111('status', ['--project', 'nawaban'], { HC_ORCH: 'to1', HC_LS_WORKERS: ls })
-  expect(r.code).toBe(0)
-  expect(r.stdout).toContain('- t95 w-main T-MAIN\n')
-  expect(r.stdout).not.toMatch(/^- t94/m)
-})
-
 it('refuses to tell about a ticket that does not exist', async () => {
   const r = await tellAsWorker(['T-NOSUCH', '完成 PR #8'], { HC_ORCH: 'to1' })
   expect(r.code).not.toBe(0)
   expect(r.stderr).toContain('没有票 T-NOSUCH')
   expect(sent(r.hc)).toEqual([])
-})
-
-it('shows an undelivered report as the progress of the ticket in status', async () => {
-  const id = await dispatchedBy('T-SEEN', 'tgone')
-  await team.as('cc-aaaa1111').tasks.claim(id, { lease: 3600 })
-  expect((await tellAsWorker(['T-SEEN', '完成 PR #9'], {})).code).toBe(0)
-  const status = await nawabanInTheRepositoryAsWindowAaaa1111('status', ['--project', 'nawaban'], {})
-  expect(status.stdout).toContain('- T-SEEN T-SEEN · 回报未送达：完成 PR #9')
-})
-
-it('lists the live workers of this repository with the tickets they hold in status, and leaves the orchestrator out', async () => {
-  const worktree = join(tmp, 'repo-w-status')
-  await git(repo, 'worktree', 'add', '-q', '-b', 'wt/w-status', worktree, 'main')
-  await mkdir(join(tmp, 'workers'), { recursive: true })
-  for (const [address, name] of [['t97', 'w-status'], ['t96', 'w-idle']]) {
-    await writeFile(join(tmp, 'workers', `${address}.json`), JSON.stringify({ state: 'live', name, cwd: worktree, labels: {} }))
-  }
-  const id = await newTask('T-HELD')
-  await note(id, block('nawaban-dispatch@2', { worker: 'w-status', terminal: 't97', accept: 'a', orchestrator: 'to1', agent: 'claude', model: 'opus' }))
-  await note(id, '单测过了，等 CI')
-  const ls = `,{"address":"t97","state":"live","cwd":"${worktree}"},{"address":"t96","state":"live","cwd":"${worktree}"}`
-  const r = await nawabanInTheRepositoryAsWindowAaaa1111('status', ['--project', 'nawaban'], { HC_ORCH: 'to1', HC_LS_WORKERS: ls })
-  expect(r.code).toBe(0)
-  expect(r.stdout).toContain('## 活着的 worker 2\n- t97 w-status T-HELD · 单测过了，等 CI\n- t96 w-idle\n')
-  expect(r.stdout).not.toMatch(/^- to1/m)
-})
-
-it('prints no worker section in status when no worker lives in this repository', async () => {
-  const r = await nawabanInTheRepositoryAsWindowAaaa1111('status', ['--project', 'nawaban'], { HC_ORCH: 'to1' })
-  expect(r.code).toBe(0)
-  expect(r.stdout).not.toContain('活着的 worker')
 })
 
 

@@ -356,15 +356,6 @@ it('never kills a terminal whose program is no longer the one it looked at', asy
 
 const due = async (extra: Record<string, string> = {}) => retire(['--due', '--yes'], extra)
 const owedFor = (out: string, at: string) => (out.split('该收没收')[1] ?? '').split('\n').find((l) => l.trim().startsWith(at)) ?? ''
-const status = (args = ['--project', 'repo'], cwd = repo) =>
-  exec('node', [CLI, 'status', ...args], { cwd, env: { ...process.env, PATH: tmp + ':' + process.env.PATH, BOARD_URL: url, BOARD_TOKEN: SECRET, NAWABAN_BOARD_DIR: join(tmp, 'board'), HC_TERMINALS: terminals, HC_LOG: log } })
-
-async function forgetOwedBut(...kept: string[]) {
-  const path = join(tmp, 'board', 'retire-owed.json')
-  const owed = JSON.parse(await readFile(path, 'utf8'))
-  owed[repo].items = owed[repo].items.filter((o: { at: string }) => kept.includes(o.at))
-  await writeFile(path, JSON.stringify(owed))
-}
 
 it('closes by itself only what its ticket says is over: closed, merged, clean and idle', async () => {
   const over = await worker('t80', 'due-over')
@@ -382,7 +373,7 @@ it('closes by itself only what its ticket says is over: closed, merged, clean an
   expect(owedFor(r.stdout, 't81')).toBe('')
 })
 
-it('leaves one with work uncommitted, unpushed, a ticket held, or a run going, and status says which and for how long', async () => {
+it('leaves one with work uncommitted, unpushed, a ticket held, or a run going, and says which', async () => {
   const dirty = await worker('t83', 'due-dirty')
   await writeFile(join(dirty, 'a.txt'), 'x')
   const ahead = await worker('t84', 'due-ahead')
@@ -393,10 +384,7 @@ it('leaves one with work uncommitted, unpushed, a ticket held, or a run going, a
   await claimAs(await newTask('DUE-OTHER'), profileOf('t85'))
   const r = await due()
   expect(killed(r.hc)).toEqual([])
-  await forgetOwedBut('t83', 't84', 't85', 't86')
-  const { stdout } = await status()
-  for (const [a, why] of [['t83', '没提交'], ['t84', '没推'], ['t85', '还持 DUE-OTHER'], ['t86', '在跑']] as const) expect(stdout).toMatch(new RegExp('^- ' + a + ' .*等了 0 分钟：.*' + why, 'm'))
-  expect((await status([], tmp)).stdout).toMatch(/^- t83 .*没提交/m)
+  for (const [a, why] of [['t83', '没提交'], ['t84', '没推'], ['t85', '还持 DUE-OTHER'], ['t86', '在跑']] as const) expect(owedFor(r.stdout, a)).toContain(why)
   await rm(join(dirty, 'a.txt'))
   const later = await due()
   expect(killed(later.hc)).toEqual(['t83'])
@@ -415,8 +403,7 @@ it('stops trying by itself after as many tries on one reason as it is allowed, s
   await rm(join(cwd, 'a.txt'))
   const r = await due()
   expect(killed(r.hc)).toEqual([])
-  await forgetOwedBut('t87')
-  expect((await status()).stdout).toMatch(/^- t87 .*试满 100 次不再自动试/m)
+  expect(owedFor(r.stdout, 't87')).toContain('没提交')
 }, 60_000)
 
 it('removes a worktree whose window is gone once its ticket is closed, its pull request merged and nothing in it would be lost', async () => {
@@ -501,7 +488,6 @@ it('closes the window but leaves a worktree holding ignored files it cannot rule
   for (const name of Object.keys(KEEPABLE)) expect(owedFor(r.stdout, keeps)).toContain(name)
   expect(owedFor(r.stdout, keeps)).not.toMatch(/node_modules|dist|SECRET/)
   expect(await lastNote(id)).toContain('.env')
-  expect(JSON.parse((await status(['--project', 'repo', '--json'])).stdout).notRetired).toContainEqual(expect.objectContaining({ at: keeps, reason: expect.stringContaining('run.log') }))
   expect(owedFor((await due()).stdout, keeps)).toContain('.env')
 }, 60_000)
 
@@ -628,21 +614,6 @@ it('writes nothing, on the ticket or on disk, when it only looks', async () => {
   const r = await retire(['--due'])
   expect(owedFor(r.stdout, cwd)).toContain('.env')
   expect([await lastNote(id), await readFile(join(tmp, 'board', 'retire-owed.json'), 'utf8')]).toEqual(before)
-})
-
-it('folds a long list of what is owed into how many for which reason', async () => {
-  const path = join(tmp, 'board', 'retire-owed.json')
-  const was = await readFile(path, 'utf8')
-  const owed = (n: number, reason: (i: number) => string) => Array.from({ length: n }, (_, i) => ({ at: '/w/' + reason(i).slice(0, 2) + i, name: 'n' + i, reason: reason(i), since: Date.now(), tries: 1 }))
-  await writeFile(path, JSON.stringify({ [repo]: { looked: Date.now(), items: [...owed(30, () => '认不出它的票，核不了关没关'), ...owed(8, (i) => '有没推的提交：' + i), ...owed(3, () => 'PR 没合')] } }))
-  const { stdout } = await status()
-  await writeFile(path, was)
-  const lines = stdout.slice(stdout.indexOf('## 该收没收')).split('\n\n')[0]!.split('\n')
-  expect(lines[0]).toContain('41')
-  expect(lines.length).toBeLessThan(8)
-  expect(lines[1]).toMatch(/认不出它的票.* 30/)
-  expect(lines[2]).toMatch(/有没推的提交.* 8/)
-  expect(lines[3]).toMatch(/PR 没合.* 3/)
 })
 
 type Unticketed = { path: string; branch: string | null; head: string; pr: number | null; inMain: boolean; dirty: string[]; ignored: string[]; pids: string[]; unmatched: string | null }

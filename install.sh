@@ -48,6 +48,18 @@ EOF
   chmod 755 "$bin_dir/nawaban"
 }
 
+write_the_vb_command() {
+  say "写 $bin_dir/vb：原生 board 命令，连本机看板"
+  cat > "$bin_dir/vb" <<EOF
+#!/bin/sh
+dir="\${NAWABAN_BOARD_DIR:-$board_dir}"
+export BOARD_URL="\${BOARD_URL:-http://127.0.0.1:\${NAWABAN_BOARD_PORT:-$port}/api/board}"
+export BOARD_TOKEN="\${BOARD_TOKEN:-\$(cat "\$dir/token" 2>/dev/null)}"
+exec "$(command -v node)" "$plugin/board/node_modules/@vercel/board/dist/cli.mjs" "\$@"
+EOF
+  chmod 755 "$bin_dir/vb"
+}
+
 install_the_herdr_mod() {
   say "把看板面板装进 Herdr（没装 Herdr 就跳过）"
   sh "$plugin/herdr/install-mod.sh"
@@ -114,6 +126,7 @@ require_prerequisites
 install_dependencies_and_build_the_page
 install_the_claude_code_plugin
 write_the_nawaban_command
+write_the_vb_command
 install_the_herdr_mod
 open_the_codex_sandbox_to_the_board
 start_the_board_service

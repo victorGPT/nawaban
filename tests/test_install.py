@@ -24,3 +24,9 @@ def test_install_runs_through_in_a_utf8_locale(tmp_path):
     assert "启动 board 服务 com.nawaban.board（launchd，127.0.0.1:4100）" in r.stdout
     assert "装好了。board 在 " + str(board) + "，网页在 http://127.0.0.1:4100/。" in r.stdout
     assert (tmp_path / "Library" / "LaunchAgents" / "com.nawaban.board.plist").exists()
+
+    (board / "token").write_text("tok\n")
+    (bin_dir / "node").write_text('#!/bin/sh\necho "$BOARD_URL $BOARD_TOKEN $*"\n')
+    vb = subprocess.run([str(tmp_path / "bin" / "vb"), "read", "nawaban"], env={"PATH": env["PATH"]}, capture_output=True, text=True, timeout=10)
+    assert vb.stdout.split(" ", 2)[:2] == ["http://127.0.0.1:4100/api/board", "tok"], vb.stdout + vb.stderr
+    assert vb.stdout.rstrip().endswith("/board/node_modules/@vercel/board/dist/cli.mjs read nawaban")

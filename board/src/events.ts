@@ -8,8 +8,8 @@ import { answer, orRefusal, Refused } from './said.ts'
 import { pushLabelArgs } from './github-push.ts'
 import { githubRepliesOf } from './github-tasks.ts'
 import { answerToTheCurrentHold } from './page.ts'
-import { optionWordsBut, pointAt, withBody } from './hint.ts'
 import { boardDirAsConfiguredWhenAsked } from './host.ts'
+import { unsaid, type Say } from './native.ts'
 
 type Run = (argv: string[]) => Promise<number>
 type Team = ReturnType<typeof board>
@@ -29,7 +29,6 @@ const QUESTION_AFTER_DENGNI = /等你[：:]/
 const WAIT_NOTE = '等你：'
 const USAGE = `用法：nawaban event <票> <类> [正文]（类：${KINDS.join(' ')}）`
 const DONE_LINE: Record<Kind, string> = { note: '记下进展', decision: '记下决策', link: '记下链接', ask: '记下待决，票挂起等决策者', wait: '记下等你，票挂起等决策者答复', resolve: '记下已决，挂起已解除' }
-const THE_OLD_FLAGS_A_POSITIONAL_REPLACES = ['kind', 'body']
 
 const OPTIONS = {
   kind: { type: 'string' },
@@ -94,13 +93,14 @@ function misuse(kind: Kind, a: Args): string | null {
   return null
 }
 
-function eventOn(id: string, key: string, a: Args, run: Run, team: Team, pushLabel: string[] = []): Event {
+function eventOn(id: string, key: string, a: Args, run: Run, team: Team, pushLabel: string[] = [], say: Say = unsaid): Event {
   const as = a.as ? ['--as', a.as] : []
   const reply = (text: string) => run(['reply', id, ...as, ...pushLabel, '--', text])
   const hold = (reason: string, kind: string) => run(['tasks', 'block', id, '--kind', kind, ...as, '--', reason])
   const holdAndNewest = () => holdAndNewestReply(team, id, key)
 
   const unblockAsPersonWhicheverWindowHeld = async () => {
+    say(['tasks', 'unblock', id])
     try {
       await team.as(null).tasks.unblock(id)
     } catch (error) {
@@ -294,9 +294,9 @@ function whatToDoWhenTheBoardRefused(task: Awaited<ReturnType<typeof resolve>>):
   return undefined
 }
 
-export function event(argv: string[], run: Run, team: Team): Promise<number> {
+export function event(argv: string[], run: Run, team: Team, say: Say = unsaid): Promise<number> {
   return answer(argv, async () => {
-    const { values, positionals, tokens } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS, tokens: true })
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
     const [ref, first, second, ...extra] = positionals
     const onlyWordAfterTheTicket = second === undefined && values.body === undefined && values['body-file'] === undefined ? first : undefined
     const isABody = onlyWordAfterTheTicket !== undefined && !WORDS_MEANING_NOTE.includes(onlyWordAfterTheTicket) && (values.kind === undefined ? SENTENCE_NO_KIND_IS_SPELLED_LIKE.test(onlyWordAfterTheTicket) : !KINDS.includes(onlyWordAfterTheTicket as Kind))
@@ -313,10 +313,8 @@ export function event(argv: string[], run: Run, team: Team): Promise<number> {
     const body = await bodyFrom(bodyWord, values.body, values['body-file'])
     const kind = (spelled === 'result' || WORDS_MEANING_NOTE.includes(spelled ?? '') ? 'note' : spelled) as Kind
     if (!ref || extra.length || !KINDS.includes(kind)) refuse(USAGE, 2)
-    if (values.kind !== undefined || values.body !== undefined) {
-      pointAt(withBody(['event', ref, kind], values.body ?? bodyWord, optionWordsBut(tokens, THE_OLD_FLAGS_A_POSITIONAL_REPLACES)))
-    }
     const task = await resolve(ref)
+    if (task.labels.key === ref) say(['tasks', '--state', 'all', '--label', `key=${ref}`])
     const holderWaitsWithItsClaimSinceOnlyTheClaimMayHoldAClaimedTask = (kind === 'wait' || kind === 'ask') && values.as === undefined && live(task)
     const signedByTheSessionThatRanItSoMergeKnowsWhoItIs = kind === 'note' && runVerdictOf(body ?? '') !== null
     if (signedByTheSessionThatRanItSoMergeKnowsWhoItIs && values.as !== undefined) refuse('真跑结论记在跑它的会话名下，不收 --as', 2)
@@ -324,7 +322,7 @@ export function event(argv: string[], run: Run, team: Team): Promise<number> {
     const why = misuse(kind, a)
     if (why) refuse(why, 2)
     const pushLabel = kind === 'wait' ? [] : await pushLabelArgs(boardDirAsConfiguredWhenAsked(), task, kind)
-    const got = await BY_KIND[kind](eventOn(task.id, key(task), a, run, team, pushLabel))
+    const got = await BY_KIND[kind](eventOn(task.id, key(task), a, run, team, pushLabel, say))
     if (typeof got === 'number' && got) refuse(`看板没记下 ${key(task)} 的 ${kind}`, got, whatToDoWhenTheBoardRefused(task))
     return { done: `${key(task)} ${DONE_LINE[kind]}${typeof got === 'string' ? got : ''}`, json: { key: key(task), id: task.id, kind } }
   })

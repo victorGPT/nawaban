@@ -47,8 +47,10 @@ async function nawabanAsTheWindowOfSession(argv: string[], session = A_SESSION, 
     vi.unstubAllEnvs()
   }
 }
+type Listed = { message: { labels: { key: string } } }
 const frontier = async (parent: string) =>
-  (await nawabanAsTheWindowOfSession(['list', '--frontier', '--parent', parent])).json.tasks.map((t: { labels: { key: string } }) => t.labels.key)
+  (await nawabanAsTheWindowOfSession(['list', '--frontier', '--parent', parent])).json.tasks.map((t: Listed) => t.message.labels.key)
+const shown = async (ref: string) => (await nawabanAsTheWindowOfSession(['show', ref])).json.message
 const t0 = Date.now()
 const later = (ms: number) => vi.useFakeTimers({ toFake: ['Date'], now: t0 + ms })
 
@@ -58,9 +60,9 @@ it('refuses a ticket without its tier, a KR on any tier but P1, and shows the ti
   expect(await create('TIER-BAD', '--priority', 'P3')).toMatchObject({ code: 2, err: expect.stringContaining('不是 P3') })
   expect((await create('TIER-P1', '--priority', 'P1')).code).toBe(0)
   expect(await create('TIER-P0', '--priority', 'P0', '--kr', '某 KR')).toMatchObject({ code: 2, err: expect.stringContaining('--kr 只跟 P1 一起用') })
-  expect((await nawabanAsTheWindowOfSession(['list', '--project', 'tier'])).json.tasks.map((t: { labels: { key: string } }) => t.labels.key)).toEqual(['TIER-P1'])
+  expect((await nawabanAsTheWindowOfSession(['list', '--project', 'tier'])).json.tasks.map((t: Listed) => t.message.labels.key)).toEqual(['TIER-P1'])
   expect((await create('TIER-OK', '--priority', 'p1', '--kr', '召回率')).code).toBe(0)
-  expect((await nawabanAsTheWindowOfSession(['show', 'TIER-OK'])).json.task.labels).toMatchObject({ priority: 'P1', 'priority-kr': '召回率' })
+  expect((await shown('TIER-OK')).labels).toMatchObject({ priority: 'P1', 'priority-kr': '召回率' })
 })
 
 it('leaves the board CLI its own commands', async () => {
@@ -78,20 +80,18 @@ it('readies what waited for a cancelled task, and nothing behind that', async ()
 
   expect((await nawabanAsTheWindowOfSession(['close', 'S1-A', '--cancelled'])).code).toBe(0)
   expect(await frontier('S1')).toEqual(['S1-B'])
-  const c = await nawabanAsTheWindowOfSession(['show', 'S1-C'])
-  expect(c.json.needs.map((t: { labels: { key: string } }) => t.labels.key)).toEqual(['S1-B'])
+  expect((await shown('S1-C')).task.needs).toEqual([(await shown('S1-B')).id])
 })
 
 it('readies what waited for two tasks cancelled at once', async () => {
   await nawabanAsTheWindowOfSession(['create', 'X-A', '--priority', 'P2', '--title', 'A', '--project', 'nawaban'])
   await nawabanAsTheWindowOfSession(['create', 'X-B', '--priority', 'P2', '--title', 'B', '--project', 'nawaban'])
   await nawabanAsTheWindowOfSession(['create', 'X-D', '--priority', 'P2', '--title', 'D', '--project', 'nawaban', '--blocked-by', 'X-A', '--blocked-by', 'X-B'])
-  const id = (k: string) => nawabanAsTheWindowOfSession(['show', k]).then((r) => r.json.task.id)
-  const a = await id('X-A')
-  const b = await id('X-B')
+  const a = (await shown('X-A')).id
+  const b = (await shown('X-B')).id
   await Promise.all([team.tasks.cancel(a, 'raced'), team.tasks.cancel(b, 'raced')])
   expect((await nawabanAsTheWindowOfSession(['close', 'X-A', '--cancelled'])).code).toBe(0)
-  expect((await nawabanAsTheWindowOfSession(['show', 'X-D'])).json.task.task.state).toBe('ready')
+  expect((await shown('X-D')).task.state).toBe('ready')
 })
 
 it('hands back a task its window left idle past the lease, and keeps it for a window that renews', async () => {
@@ -110,21 +110,18 @@ it('hands back a task its window left idle past the lease, and keeps it for a wi
   expect((await nawabanAsTheWindowOfSession(['claim', 'L-1'], B_SESSION)).code).toBe(0)
 })
 
-it('shows who holds a task, what it waits for, what waits for it, and the latest word', async () => {
+it('shows who holds a task, the terminal it holds it from, what it waits for, and every word on it', async () => {
   await nawabanAsTheWindowOfSession(['create', 'V-1', '--priority', 'P2', '--title', 'first', '--project', 'nawaban'])
   await nawabanAsTheWindowOfSession(['create', 'V-2', '--priority', 'P2', '--title', 'second', '--project', 'nawaban', '--blocked-by', 'V-1'])
-  await nawabanAsTheWindowOfSession(['create', 'V-3', '--priority', 'P2', '--title', 'third', '--project', 'nawaban', '--blocked-by', 'V-2'])
   expect((await nawabanAsTheWindowOfSession(['claim', 'V-1'], A_SESSION, { HC_TERMINAL_ID: 't7' })).code).toBe(0)
-  const v1 = (await nawabanAsTheWindowOfSession(['show', 'V-1'])).json.task
+  const v1 = await shown('V-1')
   await team.reply(v1.id, 'halfway there')
 
-  const v2 = await nawabanAsTheWindowOfSession(['show', 'V-2'])
-  expect(v2.json.needs.map((t: { labels: { key: string } }) => t.labels.key)).toEqual(['V-1'])
-  expect(v2.json.downstream.map((t: { labels: { key: string } }) => t.labels.key)).toEqual(['V-3'])
-  const shown = await nawabanAsTheWindowOfSession(['show', 'V-1'])
-  expect(shown.json.task.task.claim.actor).toBe('local:user:victor+cc-aaaa1111')
-  expect(shown.json.task.labels.terminal).toBe('t7')
-  expect(shown.json.latest.text).toBe('halfway there')
+  expect((await shown('V-2')).task.needs).toEqual([v1.id])
+  const { json } = await nawabanAsTheWindowOfSession(['show', 'V-1'])
+  expect(json.message.task.claim.actor).toBe('local:user:victor+cc-aaaa1111')
+  expect(json.message.labels.terminal).toBe('t7')
+  expect(json.replies.map((r: { text: string }) => r.text)).toEqual(['halfway there'])
 })
 
 it('closes a task as done only from the window holding it, or when no one does', async () => {
@@ -135,33 +132,33 @@ it('closes a task as done only from the window holding it, or when no one does',
   expect(refused.err).toContain('cc-aaaa1111 via victor')
   expect((await nawabanAsTheWindowOfSession(['claim', 'D-1', '--release'])).code).toBe(0)
   expect((await nawabanAsTheWindowOfSession(['close', 'D-1', '--done'], B_SESSION)).code).toBe(0)
-  expect((await nawabanAsTheWindowOfSession(['show', 'D-1'])).json.task.task.state).toBe('completed')
+  expect((await shown('D-1')).task.state).toBe('completed')
 })
 
 it('renews every claim the window holds, though one of them fails', async () => {
   await nawabanAsTheWindowOfSession(['create', 'R-1', '--priority', 'P2', '--title', 'no local claim', '--project', 'nawaban'])
   await nawabanAsTheWindowOfSession(['create', 'R-2', '--priority', 'P2', '--title', 'local claim', '--project', 'nawaban'])
-  const r1 = (await nawabanAsTheWindowOfSession(['show', 'R-1'])).json.task.id
+  const r1 = (await shown('R-1')).id
   vi.stubEnv('BOARD_URL', url)
   vi.stubEnv('BOARD_TOKEN', SECRET)
   await board().as('cc-cccc3333').tasks.claim(r1, { lease: 3600 })
   vi.unstubAllEnvs()
   const C = 'cccc3333-0000'
   expect((await nawabanAsTheWindowOfSession(['claim', 'R-2'], C)).code).toBe(0)
-  const before = (await nawabanAsTheWindowOfSession(['show', 'R-2'])).json.task.task.claim.until
+  const before = (await shown('R-2')).task.claim.until
   later(10 * 60_000)
   expect((await nawabanAsTheWindowOfSession(['renew', '--session', C])).code).toBe(1)
-  expect(Date.parse((await nawabanAsTheWindowOfSession(['show', 'R-2'])).json.task.task.claim.until)).toBeGreaterThan(Date.parse(before))
+  expect(Date.parse((await shown('R-2')).task.claim.until)).toBeGreaterThan(Date.parse(before))
 })
 
 it('renews a Codex claim from the session id the hook passes', async () => {
   const codexThread = 'dddd4444-0000-0000-0000-000000000000'
   await nawabanAsTheWindowOfSession(['create', 'X-1', '--priority', 'P2', '--title', 'codex lease', '--project', 'nawaban'])
   expect((await nawabanAsTheWindowOfSession(['claim', 'X-1'], A_SESSION, { CODEX_THREAD_ID: codexThread })).code).toBe(0)
-  const before = (await nawabanAsTheWindowOfSession(['show', 'X-1'])).json.task.task.claim.until
+  const before = (await shown('X-1')).task.claim.until
   later(10 * 60_000)
   expect((await nawabanAsTheWindowOfSession(['renew', '--session', codexThread])).code).toBe(0)
-  expect(Date.parse((await nawabanAsTheWindowOfSession(['show', 'X-1'])).json.task.task.claim.until)).toBeGreaterThan(Date.parse(before))
+  expect(Date.parse((await shown('X-1')).task.claim.until)).toBeGreaterThan(Date.parse(before))
 })
 
 it('closes and renews for a NAWABAN_OWNER written in capitals', async () => {
@@ -176,7 +173,7 @@ it('takes the Codex thread, then the Antigravity conversation, before the Claude
   const holder = async (env: Record<string, string>, session = A_SESSION) => {
     await nawabanAsTheWindowOfSession(['create', 'I-1', '--priority', 'P2', '--title', 'identity', '--project', 'nawaban'])
     expect((await nawabanAsTheWindowOfSession(['claim', 'I-1'], session, env)).code).toBe(0)
-    const actor = (await nawabanAsTheWindowOfSession(['show', 'I-1'])).json.task.task.claim.actor
+    const actor = (await shown('I-1')).task.claim.actor
     await nawabanAsTheWindowOfSession(['claim', 'I-1', '--release'], session, env)
     return actor.slice(actor.indexOf('+') + 1)
   }
@@ -192,7 +189,7 @@ it('writes as the OS user from a launchd job with no session and no NAWABAN_OWNE
   await nawabanAsTheWindowOfSession(['create', 'NIGHTLY-1', '--priority', 'P2', '--title', 'nightly', '--project', 'nawaban'])
   const c = await nawabanAsTheWindowOfSession(['claim', 'NIGHTLY-1'], '', noSession)
   expect(c.code).toBe(0)
-  const actor: string = (await nawabanAsTheWindowOfSession(['show', 'NIGHTLY-1'])).json.task.task.claim.actor
+  const actor: string = (await shown('NIGHTLY-1')).task.claim.actor
   expect(actor.slice(actor.indexOf('+') + 1)).toBe(userInfo().username.toLowerCase())
 })
 
