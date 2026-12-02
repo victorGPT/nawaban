@@ -62,7 +62,8 @@ def test_the_orchestrator_keeps_its_orchestration_commands(tmp_path, outside_tmp
                 "git -C ~/.nawaban/plugin pull --ff-only && sh ~/.nawaban/plugin/herdr/install-mod.sh", "scripts/merge.sh 12",
                 "git worktree remove ../wt-x", "git status -sb", "git log -n3 --oneline", "git log --max-count 3 --oneline", "git log --since yesterday --oneline",
                 "nawaban dispatch X --body \"$(cat <<'EOF'\n1) inspect the handler\n2) say \"done\" (twice)\nEOF\n)\"", "nawaban show X \\\n  --json", "git status --porcelain=v1", "nawaban backup",
-                "node scripts/release.ts", "node scripts/release.ts --dry-run"):
+                "node scripts/release.ts", "node scripts/release.ts --dry-run",
+                "vb tasks nawaban --state ready", "vb read 812 | head -20", "vb tasks create nawaban --label key=X --label priority=P2 -- '标题'"):
         r = call("Bash", {"command": cmd})
         assert r.returncode == 0, (cmd, r.stderr)
     for path in (repo / "docs/agents/orchestrator.md", repo / "AGENTS.md", repo / "CLAUDE.md", scratch / "plan.md", tmp_path / "board" / "x.json"):

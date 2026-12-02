@@ -128,6 +128,8 @@ const nawaban = async (checkout: string, ...argv: string[]) => {
   expect(r.code, `${argv.join(' ')}: ${r.err}`).toBe(0)
   return r.out
 }
+const shownAt = async (checkout: string, ref: string) =>
+  JSON.parse(await nawaban(checkout, 'show', ref, '--json')) as { message: { text: string; task: { state: string; claim: { actor: string } } }; replies: { text: string }[] }
 async function pendingLine(checkout: string, session: string) {
   const r = await hook('inbox.sh', checkout, { session_id: session, stop_hook_active: false })
   expect(r.code, r.err).toBe(0)
@@ -138,6 +140,7 @@ const orchestratorScenarios = [
   {
     project: 'nawaban',
     key: 'NW-1',
+    title: '要密钥',
     raise: async () => {
       await nawaban(checkouts.nawaban!, 'create', 'NW-1', '--priority', 'P2', '--title', '要密钥', '--project', 'nawaban')
       await nawaban(checkouts.nawaban!, 'event', 'NW-1', 'wait', '给密钥')
@@ -147,6 +150,7 @@ const orchestratorScenarios = [
   {
     project: 'roubao',
     key: 'ROUBAO-1730',
+    title: 'issue 1730',
     raise: async () => {
       commentOn(1730, '待决：片源接入走哪条？')
       await poll()
@@ -159,13 +163,13 @@ const orchestratorScenarios = [
 ]
 
 describe('编排者窗口：GitHub 同步仓库和板上项目结果相同', () => {
-  for (const { project, key, raise, settle } of orchestratorScenarios) {
+  for (const { project, key, title, raise, settle } of orchestratorScenarios) {
     it(`${project}：开工打出索引，记一件待决后提示行列出它，再一轮说无变化，答了以后归零`, EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
       const checkout = checkouts[project]!
       expect((await run(['node', join(HOOKS, 'route.mjs'), checkout], checkout)).out).toBe(`board ${project}\n`)
       const start = await hook('leader-index.sh', checkout)
       expect(start.code, start.err).toBe(0)
-      expect(start.out).toContain(`${project} 进行中的事`)
+      expect(start.err).toContain(`vb tasks ${project} --limit 500\n`)
       expect(start.out).toContain('规矩正文')
       const session = `s-${project}`
       expect(await pendingLine(checkout, session)).toBe('待决 0 件')
@@ -174,7 +178,7 @@ describe('编排者窗口：GitHub 同步仓库和板上项目结果相同', () 
       await raise()
       expect(await pendingLine(checkout, session)).toMatch(new RegExp(`^待决 1 件：${key} \\S.*｜说「同步」看待决$`))
       expect(await pendingLine(checkout, session)).toBe('待决 1 件（无变化）')
-      expect((await hook('leader-index.sh', checkout)).out).toContain(key)
+      expect((await hook('leader-index.sh', checkout)).out).toMatch(new RegExp(`blocked +${title}`))
 
       await settle()
       expect(await pendingLine(checkout, session)).toBe('待决 0 件')
@@ -279,7 +283,7 @@ describe('切过去以后板 CLI 是唯一写路径：每种写入经发件箱�
       await writeFile(config, without)
     }
     const notPushed = await run(['node', CLI, 'close', 'ROUBAO-1795', '--reopen'], checkouts.roubao!)
-    expect([notPushed.code, notPushed.err.split('\n')[0]]).toEqual([1, '✗ ROUBAO-1795 不是推到 GitHub 的 issue 票：板上的票关了不重开，要接着做就新开一张'])
+    expect([notPushed.code, notPushed.err]).toEqual([1, expect.stringContaining('✗ ROUBAO-1795 不是推到 GitHub 的 issue 票：板上的票关了不重开，要接着做就新开一张\n')])
   })
 })
 
@@ -288,12 +292,12 @@ describe('切到板上后 roubao worker 照旧的写法', () => {
     world.issues.push(issue(1770))
     await poll()
     const roubao = checkouts.roubao!
-    expect(await nawaban(roubao, 'show', 'ROUBAO-1770')).toMatch(/^ROUBAO-1770 +ready +issue 1770\n/)
+    expect(await shownAt(roubao, 'ROUBAO-1770')).toMatchObject({ message: { text: expect.stringMatching(/^issue 1770\n/), task: { state: 'ready' } } })
     await nawaban(roubao, 'event', 'ROUBAO-1770', 'note', '用板上票号')
     await nawaban(roubao, 'claim', 'ROUBAO-1770', '--o', '无')
-    const shown = await nawaban(roubao, 'show', 'ROUBAO-1770', '--all')
-    expect(shown).toContain('用板上票号')
-    expect(shown).toMatch(/holder\s+cc-aaaa1111/)
+    const { message, replies } = await shownAt(roubao, 'ROUBAO-1770')
+    expect(replies.map((r) => r.text)).toContain('用板上票号')
+    expect(message.task.claim.actor).toMatch(/\+cc-aaaa1111$/)
     const old = await run(['node', CLI, 'show', '#1770'], roubao)
     expect([old.code, old.err.split('\n')[0]]).toEqual([1, '✗ 没有票 #1770'])
   })
@@ -302,7 +306,7 @@ describe('切到板上后 roubao worker 照旧的写法', () => {
     const renamed = world.issues.find((i) => i.number === 1770)!
     Object.assign(renamed, { title: '换了名字', updated_at: tick() })
     await poll()
-    expect(await nawaban(checkouts.roubao!, 'show', 'ROUBAO-1770')).toMatch(/^ROUBAO-1770 +\S+ +换了名字\n/)
+    expect((await shownAt(checkouts.roubao!, 'ROUBAO-1770')).message.text).toMatch(/^换了名字\n/)
   })
 
   it('带 Issue #N 前缀入站过的同步状态，下一轮给每个 open issue 补一次改标题，之后不再补', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {

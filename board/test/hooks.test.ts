@@ -80,6 +80,7 @@ const inbox = async (session: string, more: Record<string, string> = {}) => {
   expect(r.code).toBe(0)
   return r.out.trim() ? (JSON.parse(r.out).systemMessage as string) : null
 }
+const THE_PROJECTS_TICKETS = 'vb tasks proj --limit 500\n'
 const idOf = async (key: string) => (await team.tasks.list({ state: 'all', label: { key } })).tasks[0]!.message.id
 
 it('routes every git repository to the board under its main checkout name, and prints nothing outside one', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
@@ -98,29 +99,27 @@ it('routes every git repository to the board under its main checkout name, and p
   expect(await route(tmp)).toBe('')
 })
 
-it('prints the index off the board when an orchestrator window starts, and nothing in any other window', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+it('prints the tickets of its project off the board when an orchestrator window starts, and nothing in any other window', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
   await nawaban('create', 'K1', '--priority', 'P2', '--title', '要密钥', '--project', 'proj')
   await nawaban('create', 'K2', '--priority', 'P2', '--title', '在干的', '--project', 'proj')
   await nawaban('claim', 'K2')
-  await nawaban('event', await idOf('K2'), '--kind', 'note', '--body', '写完测试，下一步：接 CLI。', '--as', AS)
   const start = await hook('leader-index.sh')
   expect(start.code, start.err).toBe(0)
-  expect(start.out).toContain('proj 进行中的事')
-  expect(start.out).toContain('进行中 1 · 待办 1')
-  expect(start.out).toContain('## 进行中\n- K2 在干的 · 写完测试\n')
-  expect(start.out).toContain('- P2 K1 要密钥')
+  expect(start.err).toContain(THE_PROJECTS_TICKETS)
+  expect(start.out).toMatch(/ready +要密钥/)
+  expect(start.out).toMatch(/claimed +在干的/)
   expect(start.out).toContain('规矩正文')
   expect(start.err).not.toContain('改用')
   expect((await hook('leader-index.sh', '', { ROLE: 'worker' })).out).toBe('')
 })
 
-it('reads the index of the repository the session is in, not of the folder Claude Code was launched from', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+it('reads the tickets of the repository the session is in, not of the folder Claude Code was launched from', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
   const launchedInHomeNotTheRepository = { CLAUDE_PROJECT_DIR: tmp }
   const start = await hook('leader-index.sh', { session_id: SESSION, cwd: join(repo, 'docs') }, launchedInHomeNotTheRepository)
-  expect(start.out).toContain('proj 进行中的事')
+  expect(start.err).toContain(THE_PROJECTS_TICKETS)
   expect(start.out).toContain('规矩正文')
   const declared = await hook('orchestrator-declare.sh', { session_id: SESSION, cwd: repo, prompt: '/nawaban:orchestrator' }, launchedInHomeNotTheRepository)
-  expect(declared.out).toContain('proj 进行中的事')
+  expect(declared.err).toContain(THE_PROJECTS_TICKETS)
 })
 
 async function dengniOfAnotherProjectNotThisRepositorys() {
@@ -162,11 +161,11 @@ it('puts a ticket its holder waits on into the pending line, and a resolve hands
   await nawaban('create', 'W1', '--priority', 'P2', '--title', '等一句话', '--project', 'proj')
   await nawaban('claim', 'W1')
   const id = await idOf('W1')
-  expect(await nawaban('event', 'W1', 'wait', '给密钥')).toBe('✓ W1 记下等你，票挂起等决策者答复\n')
+  expect(await nawaban('event', 'W1', 'wait', '给密钥')).toContain('✓ W1 记下等你，票挂起等决策者答复\n')
   expect((await team.thread(id)).message.task).toMatchObject({ state: 'blocked', claim: null, blocked: { kind: 'needs_input', reason: '给密钥' } })
   expect(await inbox('w1')).toMatch(/^待决 \d+ 件：.*W1 等一句话/)
 
-  expect(await nawaban('event', 'W1', 'resolve', '给了，在 1Password')).toBe(`✓ W1 记下已决，挂起已解除，指回 ${AS}\n`)
+  expect(await nawaban('event', 'W1', 'resolve', '给了，在 1Password')).toContain(`✓ W1 记下已决，挂起已解除，指回 ${AS}\n`)
   expect((await team.thread(id)).message.task).toMatchObject({ state: 'ready', blocked: null, for: expect.stringMatching(new RegExp(`\\+${AS}$`)) })
   expect(await inbox('w1')).not.toMatch(/W1/)
   const another = await runWithTheHooksEnvironment(['node', CLI, 'claim', 'W1'], '', { CLAUDE_CODE_SESSION_ID: 'bbbb2222-0000' })
@@ -204,7 +203,7 @@ it('lets a session outside Herdr that the owner declared read what the web page 
 
   const declared = await hook('orchestrator-declare.sh', { session_id: SESSION, cwd: repo, prompt: '/nawaban:orchestrator' }, noHerdr)
   expect(declared.out).toContain(`已把会话 ${SESSION} 记为 proj 的编排者`)
-  expect(declared.out).toContain('proj 进行中的事')
+  expect(declared.err).toContain(THE_PROJECTS_TICKETS)
   expect(declared.out).not.toContain('声明失败')
   const freshBoard = join(tmp, 'fresh-board')
   await mkdir(freshBoard)
@@ -213,7 +212,7 @@ it('lets a session outside Herdr that the owner declared read what the web page 
   const registered = JSON.parse(await readFile(join(freshBoard, 'repos.json'), 'utf8'))
   expect(registered.other).toBe('/elsewhere')
   expect(await realpath(registered.proj)).toBe(await realpath(repo))
-  expect((await hook('leader-index.sh', { session_id: SESSION }, noHerdr)).out).toContain('proj 进行中的事')
+  expect((await hook('leader-index.sh', { session_id: SESSION }, noHerdr)).err).toContain(THE_PROJECTS_TICKETS)
   expect((await hook('leader-index.sh', { session_id: 'someone-else' }, noHerdr)).out).toBe('')
   expect(await stop('someone-else')).toBeNull()
   expect(await stop(SESSION)).toBe('待决 0 件')
@@ -241,7 +240,9 @@ it('lets a session outside Herdr that the owner declared read what the web page 
   await nawaban('create', 'IN1', '--priority', 'P2', '--title', '面板加夜间模式', '--inbox', item.id)
   expect(await stop(SESSION)).toBe('待决 0 件')
   expect((await prompt('继续')).out).toBe('')
-  expect(await nawaban('status', '--project', 'proj')).toContain('- P2 IN1 面板加夜间模式')
+  const turnedIntoATicket = await nawaban('status', '--project', 'proj')
+  expect(turnedIntoATicket).toContain('key=IN1')
+  expect(turnedIntoATicket).not.toContain(`- ${item.id} 面板加夜间模式`)
 
   await team.tasks.block(p1, '发不发', { kind: 'awaiting_approval' })
   expect(await stop(SESSION)).toBe('待决 1 件：P1 发不发｜说「同步」看待决')
@@ -298,11 +299,12 @@ it('gives the orchestrator what the web page wrote in full once per session, the
   expect(await prompt(S2)).toBe('')
 })
 
-it('holds an agent closing a task with the board CLI, and lets a merge run with no KR declared', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
+it('holds an agent failing a task with the board CLI, lets its complete through, and lets a merge run with no KR declared', EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
   const call = (command: string) => ({ cwd: repo, tool_input: { command } })
-  const boardClose = await hook('pre-tool.sh', call('vb tasks complete 5'))
-  expect([boardClose.code, boardClose.err]).toEqual([2, expect.stringContaining('nawaban close')])
-  expect(boardClose.err).not.toContain('改用')
+  const boardFail = await hook('pre-tool.sh', call('vb tasks fail 5 boom'))
+  expect([boardFail.code, boardFail.err]).toEqual([2, expect.stringContaining('vb tasks cancel')])
+  expect(boardFail.err).not.toContain('改用')
+  expect((await hook('pre-tool.sh', call('vb tasks complete 5 --as cc-12345678'))).code).toBe(0)
   const merge = await hook('pre-tool.sh', call('scripts/merge.sh 7'))
   expect([merge.code, merge.err]).toEqual([0, ''])
 })

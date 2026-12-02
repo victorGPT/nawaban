@@ -1,7 +1,8 @@
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import type { AddressInfo } from 'node:net'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { board, type MessageView } from '@vercel/board'
 import { local } from '@vercel/board/backend-local'
 import { deliverAsSignedWebhook, importOnlySync, pollRepo, recordRound, syncStalledNote, type Reader } from '../src/github-sync.ts'
@@ -10,7 +11,8 @@ import { pushRepo, share, wantState, writeForGithub, type GithubComment, type Po
 import { HELD_FOR_A_GITHUB_ASK, settleIssueTasks } from '../src/github-tasks.ts'
 import { webAnswerText } from '../src/page.ts'
 import { registerSchemas } from '../src/schemas.ts'
-import { verifier } from '../src/server.ts'
+import { listen, verifier } from '../src/server.ts'
+import { run } from '../src/tasks.ts'
 import { boardData } from '../src/views.ts'
 
 const REPO = 'acme/roubao'
@@ -482,5 +484,48 @@ describe('本地关票、认领、分享推到 GitHub', () => {
     await writeFile(join(dir, 'github-sync.json'), JSON.stringify({ repos: { [REPO]: 'roubao' }, reader: owner.login }))
     await team.tasks.create('roubao', { id: 'ROUBAO-LOCAL-3', text: 'x', labels: { key: 'ROUBAO-LOCAL-3' } })
     expect(await share(['ROUBAO-LOCAL-3'], team, dir)).toBe(1)
+  })
+})
+
+describe('nawaban claim、close 改走原生后，roubao 的票照样推回 GitHub', () => {
+  async function nawaban(argv: string[], boardUrl: string) {
+    vi.stubEnv('BOARD_URL', boardUrl)
+    vi.stubEnv('BOARD_TOKEN', 'board-secret')
+    vi.stubEnv('BOARD_PROFILE', '')
+    vi.stubEnv('CLAUDE_CODE_SESSION_ID', 'cccc3333-0000-0000-0000-000000000000')
+    vi.stubEnv('HC_TERMINAL_ID', 't9')
+    vi.stubEnv('NAWABAN_BOARD_DIR', dir)
+    let out = ''
+    const muted = [vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => ((out += String(chunk)), true)), vi.spyOn(process.stderr, 'write').mockImplementation(() => true)]
+    try {
+      return { code: await run(argv), out }
+    } finally {
+      for (const m of muted) m.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  }
+
+  it('认领推出去、assignee 加上；做完关票后 issue 按完成关上', async () => {
+    await pushesRoubaoSwitchedToTheBoard()
+    const server = await listen((request) => team.fetch(request), 0)
+    const boardUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/board`
+    try {
+      expect((await nawaban(['claim', 'ROUBAO-1730'], boardUrl)).code).toBe(0)
+      expect(await push()).toEqual({ unpushed: 0 })
+      expect(onGithub()).toEqual([expect.stringMatching(/^认领：cc-cccc3333（hc t9）/)])
+      expect(world.assignees?.[1730]).toEqual([owner.login])
+
+      expect((await nawaban(['close', 'ROUBAO-1730', '--done'], boardUrl)).code).toBe(0)
+      expect(await push()).toEqual({ unpushed: 0 })
+      expect(world.closed).toEqual([1730])
+      expect(world.reasons?.[1730]).toBe('completed')
+
+      const reopened = await nawaban(['close', 'ROUBAO-1730', '--reopen', '--json'], boardUrl)
+      expect([reopened.code, JSON.parse(reopened.out)]).toEqual([0, { reopen: expect.any(String) }])
+      expect(await push()).toEqual({ unpushed: 0 })
+      expect(world.open).toEqual([1730])
+    } finally {
+      server.close()
+    }
   })
 })

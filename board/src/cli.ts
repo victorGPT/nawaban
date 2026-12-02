@@ -1,33 +1,16 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { board } from '@vercel/board'
-import { createApp } from '@vercel/board/cli'
-import { dispatch, tell } from './dispatch.ts'
-import { askGuard } from './ask-guard.ts'
-import { claimOrReady, event } from './events.ts'
 import { pointAt, UPSTREAM_VERBS } from './hint.ts'
-import { ghAccountGuard, guard } from './guard.ts'
-import { merge } from './merge.ts'
-import { jsonOkr, okr } from './okr.ts'
-import { status } from './orchestrator.ts'
-import { retire } from './retire.ts'
-import { serve, web, webOverTailnet } from './server.ts'
-import { share } from './github-push.ts'
-import { backup } from './backup.ts'
-import { githubIssuesHeldBy, progress } from './progress.ts'
-import { heldBy, run } from './tasks.ts'
-import { json } from './views.ts'
-import { upstreamQuietly } from './said.ts'
 import { DIR, PORT, urlFor } from './host.ts'
 
-type Group = '看' | '写' | '派' | '少用' | '本机服务' | '上游'
+type Group = '看' | '派' | '换原生' | '少用' | '本机服务' | '上游'
 type Run = (rest: string[]) => Promise<number>
 type Command = { group: Group; usage: string; args?: string; about: string; flags?: [flag: string, about: string][]; helpIsUpstreams?: true; run: Run }
 
 const MISUSE = 2
 const GAP_BEFORE_ABOUT = 2
-const MAIN_SCREEN: Group[] = ['看', '写', '派']
+const MAIN_SCREEN: Group[] = ['看', '派', '换原生']
 const MORE_SCREEN: Group[] = ['少用', '本机服务', '上游']
 const HELP_FLAGS = new Set(['--help', '-h'])
 const DOUBLE_WIDTH = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u
@@ -66,8 +49,8 @@ function pointAtThisMachinesBoard() {
   if (token !== undefined) process.env.BOARD_TOKEN = token
 }
 
-const upstream = createApp({ appName: 'nawaban board' })
-const taskVerb = (verb: string): Run => async (rest) => (await run([verb, ...rest]))!
+const team = async () => (await import('@vercel/board')).board()
+const taskVerb = (verb: string): Run => async (rest) => (await (await import('./tasks.ts')).run([verb, ...rest]))!
 
 const misused = (usage: string) => {
   process.stderr.write(`用法：nawaban ${usage}\n`)
@@ -81,15 +64,18 @@ const endingWhenTheBoardStalls = (run: Run): Run => (rest) => {
 
 const HOOKS: Record<string, Run> = {
   renew: endingWhenTheBoardStalls(taskVerb('renew')),
-  progress: endingWhenTheBoardStalls(() => progress(async (session) => [...(await heldBy(session)), ...githubIssuesHeldBy(DIR, session)], DIR)),
-  guard: () => guard(),
-  'gh-account': () => ghAccountGuard(DIR),
-  'ask-guard': () => askGuard({ run: upstreamQuietly, team: board() }),
+  progress: endingWhenTheBoardStalls(async () => {
+    const [{ progress, githubIssuesHeldBy }, { heldBy }] = await Promise.all([import('./progress.ts'), import('./tasks.ts')])
+    return progress(async (session) => [...(await heldBy(session)), ...githubIssuesHeldBy(DIR, session)], DIR)
+  }),
+  guard: async () => (await import('./guard.ts')).guard(),
+  'gh-account': async () => (await import('./guard.ts')).ghAccountGuard(DIR),
+  'ask-guard': async () => (await import('./ask-guard.ts')).askGuard({ run: (await import('./said.ts')).upstreamQuietly, team: await team() }),
 }
 
 const COMMANDS: Record<string, Command> = {
   status: {
-    group: '看',
+    group: '换原生',
     usage: 'status',
     about: '现在要管的：待决、停滞、进行中、可开工',
     flags: [
@@ -98,11 +84,11 @@ const COMMANDS: Record<string, Command> = {
       ['--unseen <会话>', '只打印这个会话没见过的网页已答和收件箱，提示词钩子用'],
       ['--json', '输出 JSON'],
     ],
-    run: (rest) => status(rest, board(), DIR),
+    run: async (rest) => (await import('./orchestrator.ts')).status(rest, await team(), DIR),
   },
-  show: { group: '看', usage: 'show <票>', about: '一张票：正文、负责人、被挡、最近事件', flags: [['--all', '再列出全部事件'], ['--json', '输出 JSON']], run: taskVerb('show') },
+  show: { group: '换原生', usage: 'show <票>', about: '一张票和它的全部事件', flags: [['--json', '输出 JSON']], run: taskVerb('show') },
   list: {
-    group: '看',
+    group: '换原生',
     usage: 'list',
     about: '票，一行一张',
     flags: [
@@ -120,10 +106,10 @@ const COMMANDS: Record<string, Command> = {
     flags: [
       ['--json', '输出 JSON'],
     ],
-    run: (rest) => okr(rest, board(), DIR),
+    run: async (rest) => (await import('./okr.ts')).okr(rest, await team(), DIR),
   },
   create: {
-    group: '写',
+    group: '换原生',
     usage: 'create <票>',
     args: '--title <标题> --priority P0|P1|P2 [正文]',
     about: '建票',
@@ -143,7 +129,7 @@ const COMMANDS: Record<string, Command> = {
     run: taskVerb('create'),
   },
   claim: {
-    group: '写',
+    group: '换原生',
     usage: 'claim <票>',
     args: '| --ready',
     about: '认领；--release 交还；--ready 领指派的',
@@ -153,10 +139,10 @@ const COMMANDS: Record<string, Command> = {
       ['--project <项目>', '和 --ready 一起：缺省是当前仓库在 repos.json 里的项目'],
       ['--json', '输出 JSON'],
     ],
-    run: (rest) => claimOrReady(rest, taskVerb('claim')),
+    run: async (rest) => (await import('./events.ts')).claimOrReady(rest, taskVerb('claim')),
   },
   event: {
-    group: '写',
+    group: '换原生',
     usage: 'event <票> <类>',
     args: '[正文] [参数]',
     about: '记事件：note decision link ask wait resolve',
@@ -174,10 +160,15 @@ const COMMANDS: Record<string, Command> = {
       ['--body-file <文件>', '正文从文件读'],
       ['--json', '输出 JSON'],
     ],
-    run: (rest) => event(rest, upstreamQuietly, board()),
+    run: async (rest) => {
+      const [{ event }, { said, shown, quietly }, { NativeRefused }] = await Promise.all([import('./events.ts'), import('./native.ts'), import('./said.ts')])
+      const step = rest.includes('--json') ? quietly(said) : shown(false)
+      const run = (argv: string[]) => step(argv).then(() => 0, (error) => (error instanceof NativeRefused ? error.code : Promise.reject(error)))
+      return event(rest, run, await team(), said)
+    },
   },
   close: {
-    group: '写',
+    group: '换原生',
     usage: 'close <票>',
     about: '关票：--done、--cancelled 或 --reopen',
     flags: [
@@ -202,40 +193,43 @@ const COMMANDS: Record<string, Command> = {
       ['--to <终端>', '续用这个终端里在跑的 worker，只在它有搬不动的未提交改动或在跑的进程时用：它空着就叫它现在领，否则做完手上那张自己领'],
       ['--json', '输出 JSON'],
     ],
-    run: (rest) => dispatch(rest),
+    run: async (rest) => (await import('./dispatch.ts')).dispatch(rest),
   },
-  merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票；worker 由巡检收', flags: [['--json', '输出 JSON']], run: (rest) => merge(rest) },
+  merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票；worker 由巡检收', flags: [['--json', '输出 JSON']], run: async (rest) => (await import('./merge.ts')).merge(rest) },
   retire: {
     group: '少用',
     usage: 'retire [终端]...',
     about: '收做完的 worker：关窗，窗口确认关上后删 worktree；默认只列将收哪些和不收的原因',
     flags: [
       ['--yes', '真收：一个一个来，任何一步失败就停；收不掉的原因记到票上'],
-      ['--due', '只收票已关、PR 已合的，没收成的记进 nawaban status 的「该收没收」；serve 每 5 分钟跑一次。停：touch ~/.nawaban/board/retire-off，不用重启 serve；再开：删掉它'],
+      ['--due', '只收票已关、PR 已合的；serve 每 5 分钟跑一次。停：touch ~/.nawaban/board/retire-off，不用重启 serve；再开：删掉它'],
       ['--worktree <路径>', '点名一个没窗口的 worktree：先把被忽略、不是依赖或缓存的文件拷到 ~/.nawaban/retire-before/<票>/，逐个核对一致才删'],
       ['--unticketed', '只列不删：认不出票的 worktree，每个写分支、HEAD、对上的已合 PR、在不在 origin/main 里、改动、忽略文件、里面的进程；对不上的单列并写原因'],
       ['--discard-draft', '点名的终端输入框里有字也收，字就没了'],
       ['--wait <时长>', '会变的原因（在跑、没报状态、读不到）隔一会儿重试，全部窗口合计最多这么久，例如 3m，默认不重试'],
       ['--json', '输出 JSON'],
     ],
-    run: (rest) => retire(rest),
+    run: async (rest) => (await import('./retire.ts')).retire(rest),
   },
-  tell: { group: '少用', usage: 'tell <票> <一句>', about: 'worker 把「回报：<票> <一句>」发给当前编排者；没找到就记在票上', run: (rest) => tell(rest) },
-  block: { group: '少用', usage: 'block <票> <挡它的票>', about: '建票之后补一条被挡', flags: [['--json', '输出 JSON']], run: taskVerb('block') },
-  share: { group: '少用', usage: 'share <票>', about: '把本地建的票开成 GitHub issue，只限本机 github-sync.json 的 push 里的仓库', run: (rest) => share(rest, board(), DIR) },
+  tell: { group: '少用', usage: 'tell <票> <一句>', about: 'worker 把「回报：<票> <一句>」发给当前编排者；没找到就记在票上', run: async (rest) => (await import('./dispatch.ts')).tell(rest) },
+  block: { group: '换原生', usage: 'block <票> <挡它的票>', about: '建票之后补一条被挡', flags: [['--json', '输出 JSON']], run: taskVerb('block') },
+  share: { group: '少用', usage: 'share <票>', about: '把本地建的票开成 GitHub issue，只限本机 github-sync.json 的 push 里的仓库', run: async (rest) => (await import('./github-push.ts')).share(rest, await team(), DIR) },
   web: {
     group: '少用',
     usage: 'web',
     about: '打印网页版的地址；--tailnet 打印外网地址',
     flags: [['--tailnet', '打印外网地址']],
-    run: (rest) => (rest[0] === '--tailnet' ? webOverTailnet() : web()),
+    run: async (rest) => {
+      const { web, webOverTailnet } = await import('./server.ts')
+      return rest[0] === '--tailnet' ? webOverTailnet() : web()
+    },
   },
   serve: {
     group: '本机服务',
     usage: 'serve',
     about: '起看板服务，launchd 调',
     run: async () => {
-      await serve()
+      await (await import('./server.ts')).serve()
       return 0
     },
   },
@@ -252,7 +246,7 @@ const COMMANDS: Record<string, Command> = {
     ],
     run: ([name, ...rest]) => (name !== undefined && Object.hasOwn(HOOKS, name) ? HOOKS[name]!(rest) : Promise.resolve(misused('hook renew|progress|guard|gh-account|ask-guard'))),
   },
-  backup: { group: '本机服务', usage: 'backup', about: '把板文件 local.db 拷一份到 backups/，改 schema 或迁数据前跑', run: () => backup(DIR) },
+  backup: { group: '本机服务', usage: 'backup', about: '把板文件 local.db 拷一份到 backups/，改 schema 或迁数据前跑', run: async () => (await import('./backup.ts')).backup(DIR) },
   json: {
     group: '本机服务',
     usage: 'json <什么>',
@@ -264,14 +258,14 @@ const COMMANDS: Record<string, Command> = {
       ['task <票>', '一张票的详情'],
       ['okr [--repo <路径>]', 'KR 读数，不跑量法'],
     ],
-    run: (rest) => (rest[0] === 'okr' ? jsonOkr(rest.slice(1), board(), DIR) : json(rest, board(), DIR)),
+    run: async (rest) => (rest[0] === 'okr' ? (await import('./okr.ts')).jsonOkr(rest.slice(1), await team(), DIR) : (await import('./views.ts')).json(rest, await team(), DIR)),
   },
   board: {
     group: '上游',
     usage: 'board <动词…>',
     about: '@vercel/board 的原生动词：nawaban board --help',
     helpIsUpstreams: true,
-    run: (rest) => upstream.run(rest.length ? rest : ['--help']),
+    run: async (rest) => (await import('@vercel/board/cli')).createApp({ appName: 'nawaban board' }).run(rest.length ? rest : ['--help']),
   },
 }
 
@@ -311,6 +305,7 @@ const MAIN_HELP = [
   '',
   '<票> 是 KEY 或板上的编号。',
   '每个动词加 --help 看参数，加 --json 给机器读。',
+  '换原生的先打印等价的 vb 命令再照做，过渡用，改敲 vb。',
   '少用的和本机服务：nawaban help more',
 ]
 const MORE_HELP = screen(MORE_SCREEN)

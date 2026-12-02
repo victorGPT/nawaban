@@ -50,12 +50,13 @@ function nawaban(argv: string[], session = A_SESSION) {
   })
 }
 
-it('says what a write verb did in one line, and what to do next when it refuses', EVERY_STEP_STARTS_A_NODE, async () => {
+it('names on stderr the vb line each write runs, shows what the board answered, and refuses its own checks with what to do next', EVERY_STEP_STARTS_A_NODE, async () => {
   expect(await nawaban(['create', 'OUT-1', '--priority', 'P2', '--title', '一张票', '--project', 'p-out'])).toMatchInlineSnapshot(`
     {
       "code": 0,
-      "err": "",
-      "out": "✓ 建票 OUT-1：一张票
+      "err": "vb tasks create p-out --label key=OUT-1 --label priority=P2 --idempotency-key OUT-1 -- '一张票'
+    ",
+      "out": "2
     ",
     }
   `)
@@ -74,15 +75,19 @@ it('says what a write verb did in one line, and what to do next when it refuses'
   expect(await nawaban(['claim', 'OUT-1'])).toMatchInlineSnapshot(`
     {
       "code": 0,
-      "err": "",
-      "out": "✓ 认领 OUT-1，租约到 <时:分>
+      "err": "vb tasks --state all --label key=OUT-1
+    vb tasks claim 2 --as cc-aaaa1111 --lease 1h
+    vb label 2 --unset terminal
+    ",
+      "out": "#2  yours for 1h  一张票
     ",
     }
   `)
   expect(await nawaban(['claim', 'OUT-2'])).toMatchInlineSnapshot(`
     {
       "code": 1,
-      "err": "✗ OUT-2 在 cc-bbbb2222 via victor 手里，租约到 <时:分>
+      "err": "vb tasks --state all --label key=OUT-2
+    ✗ OUT-2 在 cc-bbbb2222 via victor 手里，租约到 <时:分>
       等它交还，或让编排者改派
     ",
       "out": "",
@@ -92,15 +97,19 @@ it('says what a write verb did in one line, and what to do next when it refuses'
   expect(await nawaban(['event', 'OUT-1', 'note', '已完成：建票 / 下一步：关票'])).toMatchInlineSnapshot(`
     {
       "code": 0,
-      "err": "",
-      "out": "✓ OUT-1 记下进展
+      "err": "vb tasks --state all --label key=OUT-1
+    vb reply 2 -- '已完成：建票 / 下一步：关票'
+    ",
+      "out": "12
+    ✓ OUT-1 记下进展
     ",
     }
   `)
   expect(await nawaban(['event', 'OUT-1', 'resolve', '定了'])).toMatchInlineSnapshot(`
     {
       "code": 1,
-      "err": "✗ OUT-1 没有挂着等决策或等你的事
+      "err": "vb tasks --state all --label key=OUT-1
+    ✗ OUT-1 没有挂着等决策或等你的事
     ",
       "out": "",
     }
@@ -109,7 +118,8 @@ it('says what a write verb did in one line, and what to do next when it refuses'
   expect(await nawaban(['close', 'OUT-2', '--done'])).toMatchInlineSnapshot(`
     {
       "code": 1,
-      "err": "✗ OUT-2 在 cc-bbbb2222 via victor 手里，租约到 <时:分>
+      "err": "vb tasks --state all --label key=OUT-2
+    ✗ OUT-2 在 cc-bbbb2222 via victor 手里，租约到 <时:分>
       等持票的 worker 自己关，或等它的租约过期
     ",
       "out": "",
@@ -118,23 +128,27 @@ it('says what a write verb did in one line, and what to do next when it refuses'
   expect(await nawaban(['close', 'OUT-1', '--done'])).toMatchInlineSnapshot(`
     {
       "code": 0,
-      "err": "",
-      "out": "✓ 关了 OUT-1（做完）
+      "err": "vb tasks --state all --label key=OUT-1
+    vb tasks complete 2 --as cc-aaaa1111
+    vb label 2 --unset terminal --unset progress --unset progress.at
+    ",
+      "out": "completed 2
     ",
     }
   `)
 })
 
-it('starts each line of a ticket with its KEY, and refuses with what to do next', EVERY_STEP_STARTS_A_NODE, async () => {
+it('names on stderr the vb line each read runs, the KEY lookup first, and refuses with what to do next', EVERY_STEP_STARTS_A_NODE, async () => {
   await nawaban(['create', 'OUT-3', '--priority', 'P2', '--title', '列出来的票', '--project', 'p-list'])
   await nawaban(['create', 'OUT-4', '--priority', 'P2', '--title', '被挡的票', '--project', 'p-list', '--blocked-by', 'OUT-3'])
 
   expect(await nawaban(['list', '--project', 'p-list'])).toMatchInlineSnapshot(`
     {
       "code": 0,
-      "err": "",
-      "out": "OUT-3  ready      列出来的票
-    OUT-4  waiting    被挡的票
+      "err": "vb tasks p-list --state open --limit 500
+    ",
+      "out": "#15  ready      列出来的票                           key=OUT-3 priority=P2
+    #17  waiting    被挡的票                            key=OUT-4 priority=P2  needs #15
     ",
     }
   `)
@@ -156,15 +170,12 @@ it('starts each line of a ticket with its KEY, and refuses with what to do next'
   expect(await nawaban(['show', 'OUT-4'])).toMatchInlineSnapshot(`
     {
       "code": 0,
-      "err": "",
-      "out": "OUT-4  waiting    被挡的票
-
-      project     p-list
-      priority    P2
-      holder      none
-      blocked by  OUT-3 ready
-      downstream  nothing
-      latest      nothing yet
+      "err": "vb tasks --state all --label key=OUT-4
+    vb read 17 --limit 500
+    ",
+      "out": "#17  victor · <多久>  [key=OUT-4 priority=P2 board.task=waiting]
+          被挡的票
+          task  waiting · needs #15
     ",
     }
   `)
@@ -182,12 +193,9 @@ it('starts each line of a ticket with its KEY, and refuses with what to do next'
   expect(await nawaban(['status', '--project', 'p-status'])).toMatchInlineSnapshot(`
     {
       "code": 0,
-      "err": "",
-      "out": "p-status 进行中的事 · <月-日 时:分> 生成
-    等你 0 · 停滞 0 · 进行中 0 · 待办 1
-
-    ## 待办 1（没人认领过）
-    - P2 OUT-6 待办的票
+      "err": "vb tasks p-status --limit 500
+    ",
+      "out": "#19  ready      待办的票                            key=OUT-6 priority=P2
     ",
     }
   `)
@@ -209,7 +217,7 @@ it('starts each line of a ticket with its KEY, and refuses with what to do next'
 
 it('prints one object for --json, a refusal too', EVERY_STEP_STARTS_A_NODE, async () => {
   const made = await nawaban(['create', 'OUT-5', '--priority', 'P2', '--title', 'json', '--project', 'p-json', '--json'])
-  expect([made.code, JSON.parse(made.out).task.labels.key, made.err]).toEqual([0, 'OUT-5', ''])
+  expect([made.code, JSON.parse(made.out).task.labels.key, made.err]).toEqual([0, 'OUT-5', 'vb tasks create p-json --label key=OUT-5 --label priority=P2 --idempotency-key OUT-5 -- json\n'])
   const refused = await nawaban(['show', 'NOPE', '--json'])
   expect([refused.code, refused.out, JSON.parse(refused.err)]).toEqual([1, '', { error: '没有票 NOPE', next: '票号照 nawaban list 里的写', code: 1 }])
   for (const argv of [['status', '--project', 'p-json'], ['list', '--project', 'p-json'], ['show', 'OUT-5'], ['claim', 'OUT-5'], ['event', 'OUT-5', 'note', 'x'], ['close', 'OUT-5', '--cancelled']]) {
@@ -218,11 +226,8 @@ it('prints one object for --json, a refusal too', EVERY_STEP_STARTS_A_NODE, asyn
   }
 })
 
-it('writes a ticket with no KEY by its board number, with no #', EVERY_STEP_STARTS_A_NODE, async () => {
+it('takes a ticket with no KEY by its board number, with no KEY lookup', EVERY_STEP_STARTS_A_NODE, async () => {
   const { task } = await team.as(null).tasks.create('p-keyless', { text: '没有 KEY 的票' })
-  for (const argv of [['status', '--project', 'p-keyless'], ['list', '--project', 'p-keyless'], ['show', task.id]]) {
-    const r = await nawaban(argv)
-    expect([argv[0], r.code, r.out]).toEqual([argv[0], 0, expect.stringContaining(`${task.id} `)])
-    expect(r.out).not.toMatch(/#\d/)
-  }
+  const r = await nawaban(['show', task.id])
+  expect([r.code, r.err, r.out]).toEqual([0, `vb read ${task.id} --limit 500\n`, expect.stringContaining('没有 KEY 的票')])
 })
