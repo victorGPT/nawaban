@@ -39,7 +39,7 @@ const shownRefOf = (id) => {
   return (row && JSON.parse(row.data).labels?.key) || '#' + id
 }
 const rootCreatedAt = (id) => rootOf.get(id)?.created_at ?? -Infinity
-const earlierInTheThread = db.prepare('select created_at, data from board_messages where re = ? and deleted = 0 and created_at < ? order by created_at')
+const earlierInTheThread = db.prepare('select created_at, data from board_messages where re = ? and deleted = 0 and id < ? order by id')
 
 function* transcripts(root, from) {
   let names
@@ -65,9 +65,10 @@ const typedPrompt = (o) => {
 
 const resolves = messages.filter(carries('nawaban-resolve'))
 const holds = resolves.map((resolve) => {
-  const earlier = earlierInTheThread.all(resolve.re, resolve.at).map((row) => ({ at: row.created_at, ...JSON.parse(row.data) }))
-  const openedAfter = earlier.findLast(startsOrEndsAHold)?.at ?? rootCreatedAt(resolve.re)
-  return { resolve, openedAfter, answeredOnTheWeb: earlier.some((m) => m.at > openedAfter && carries('nawaban-web-answer')(m)) }
+  const earlier = earlierInTheThread.all(resolve.re, resolve.id).map((row) => ({ at: row.created_at, ...JSON.parse(row.data) }))
+  const boundary = earlier.findLastIndex(startsOrEndsAHold)
+  const openedAfter = earlier[boundary]?.at ?? rootCreatedAt(resolve.re)
+  return { resolve, openedAfter, answeredOnTheWeb: earlier.slice(boundary + 1).some(carries('nawaban-web-answer')) }
 })
 const panelFrom = Math.min(since, ...holds.map((h) => h.openedAfter))
 
