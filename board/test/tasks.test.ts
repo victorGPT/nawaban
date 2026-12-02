@@ -83,6 +83,17 @@ it('readies what waited for a cancelled task, and nothing behind that', async ()
   expect((await shown('S1-C')).task.needs).toEqual([(await shown('S1-B')).id])
 })
 
+it('answers the task an older nawaban made when the same create runs again, and answers a cancel run twice', async () => {
+  const { task } = await team.tasks.create('nawaban', { id: 'OLD-1', text: '旧版建的', labels: { key: 'OLD-1', priority: 'P2' } })
+  const again = await nawabanAsTheWindowOfSession(['create', 'OLD-1', '--priority', 'P2', '--title', '旧版建的', '--project', 'nawaban'])
+  expect([again.code, again.json?.task?.id]).toEqual([0, task.id])
+  expect((await team.tasks.list({ state: 'all', label: { key: 'OLD-1' } })).tasks).toHaveLength(1)
+
+  const first = await nawabanAsTheWindowOfSession(['close', 'OLD-1', '--cancelled'])
+  const second = await nawabanAsTheWindowOfSession(['close', 'OLD-1', '--cancelled'])
+  expect([first.code, first.json?.task?.id, second.code, second.json?.task?.id]).toEqual([0, task.id, 0, task.id])
+})
+
 it('readies what waited for two tasks cancelled at once', async () => {
   await nawabanAsTheWindowOfSession(['create', 'X-A', '--priority', 'P2', '--title', 'A', '--project', 'nawaban'])
   await nawabanAsTheWindowOfSession(['create', 'X-B', '--priority', 'P2', '--title', 'B', '--project', 'nawaban'])

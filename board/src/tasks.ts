@@ -99,6 +99,8 @@ async function found(ref: string) {
 
 const asLabels = (labels: Record<string, string>) => Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`])
 
+const answeredAlready = (json: boolean, task: MessageView, line: string) => void process.stdout.write(`${json ? JSON.stringify({ task }) : line}\n`)
+
 const create: Alias = async (argv) => {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -126,7 +128,12 @@ const create: Alias = async (argv) => {
   if (priority !== 'P1' && values.kr !== undefined) throw new Refused(`--kr 只跟 P1 一起用，${priority} 不写 KR`, 2, TIER_MEANING)
   const team = personOwningEveryTaskTheirProfilesMade()
   const item = values.inbox === undefined ? null : await openInboxItem(team, values.inbox)
-  if (item && (await all({ state: 'all', label: { key: ticket } })).length) throw new Refused(`已经有票 ${ticket}，收件箱条目不转进旧票`, 1, '换一个没用过的票号')
+  const [made] = await all({ state: 'all', label: { key: ticket } })
+  if (item && made) throw new Refused(`已经有票 ${ticket}，收件箱条目不转进旧票`, 1, '换一个没用过的票号')
+  if (made) {
+    said(['tasks', '--state', 'all', '--label', `key=${ticket}`])
+    return answeredAlready(!!values.json, made, `#${made.id}  ${ticket} 已经建过`)
+  }
   const body = (await bodyFrom(bodyWord, values.body, values['body-file'])) ?? item?.words
   const parent = values.parent ? await found(values.parent) : null
   const project = values.project ?? parent?.channel ?? item?.project ?? (await projectOfThisRepository(boardDirAsConfiguredWhenAsked()))
@@ -252,9 +259,10 @@ async function needsWithoutAnyCanceledSinceBoardTakesNone(team: ReturnType<typeo
   return kept.filter((id) => id !== null)
 }
 
-async function cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(task: MessageView, canceled: Step) {
+async function cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(task: MessageView, json: boolean) {
   const team = personOwningEveryTaskTheirProfilesMade()
-  if (task.task?.state !== 'canceled') await canceled(['tasks', 'cancel', task.id, 'cancelled'])
+  if (task.task?.state === 'canceled') answeredAlready(json, task, `canceled ${task.id}`)
+  else await shown(json)(['tasks', 'cancel', task.id, 'cancelled'])
   await forgetTheClaimOf(task.id, said)
   await wantStateOnGithubToo(team, boardDirAsConfiguredWhenAsked(), task, 'not_planned', said)
   const stillWaitingRerunFinishesThem: string[] = []
@@ -292,7 +300,7 @@ const close: Alias = async (argv) => {
   const task = await found(ref)
   if (values.reopen) return reopenOnGithub(task, !!values.json)
   if (values.done) return completeAsItsHolder(task, said, shown(!!values.json))
-  return cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(task, shown(!!values.json))
+  return cancelThenUnblockDownstreamSoACutRunNeverReadiesEarly(task, !!values.json)
 }
 
 export const closeDone = async (ref: string) => completeAsItsHolder(await resolve(ref))
