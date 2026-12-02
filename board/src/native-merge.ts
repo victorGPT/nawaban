@@ -304,7 +304,7 @@ async function checksPassedElseWhyNot(pr: PullRequest, task: MessageView): Promi
   return null
 }
 
-async function closedWithItsLinkElseWhyNot(task: MessageView, pr: PullRequest): Promise<string | null> {
+export async function closedWithItsLinkElseWhyNot(task: MessageView, pr: Pick<PullRequest, 'number' | 'url'>): Promise<string | null> {
   try {
     const linked = (await everyReplyOf(task.id)).some((r) => r.blocks.some((b) => b.schema === 'nawaban-link' && (b.data as { ref?: string }).ref === pr.url))
     if (!linked) await board().as(profile()).reply(task.id, block('nawaban-link@1', { kind: 'pr', ref: pr.url }))
