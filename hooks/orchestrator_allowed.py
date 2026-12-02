@@ -6,7 +6,7 @@ import re
 
 from repo_write import REDIRECTS, SEPARATORS, closing_paren, free_dirs, heredoc_openers, shell_tokens, without_heredoc_bodies, without_prefixes
 
-ORCHESTRATION_PROGRAMS = {"nawaban", "hc", "cd", "echo", "printf", "true", "sleep"}
+ORCHESTRATION_PROGRAMS = {"nawaban", "vb", "hc", "cd", "echo", "printf", "true", "sleep"}
 STDIN_FILTER_FLAGS_AND_VALUED_FLAGS = {
     "cat": ("", ""),
     "head": ("0123456789", "nc"),

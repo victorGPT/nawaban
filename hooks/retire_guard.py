@@ -45,8 +45,8 @@ def address_of(terminal: str) -> str | None:
     return term.get("address") if isinstance(term, dict) else None
 
 
-def claims_held_on_the_board() -> list[dict]:
-    r = subprocess.run(["node", str(BOARD_CLI), "board", "tasks", "--state", "claimed", "--limit", "500", "--json"],
+def claims_held_in(terminal_address: str) -> list[dict]:
+    r = subprocess.run(["node", str(BOARD_CLI), "board", "tasks", "--state", "claimed", "--label", f"terminal={terminal_address}", "--limit", "500", "--json"],
                        capture_output=True, text=True, timeout=BOARD_TIMEOUT_SECONDS)
     if r.returncode != 0:
         raise RuntimeError(f"板读不到:{r.stderr.strip()}")
@@ -76,8 +76,7 @@ def main() -> int:
     held = []
     if addresses:
         try:
-            claims = claims_held_on_the_board()
-            held = [(a, t["labels"].get("key") or f"#{t['id']}") for a in addresses for t in claims if t["labels"].get("terminal") == a]
+            held = [(a, t["labels"].get("key") or f"#{t['id']}") for a in addresses for t in claims_held_in(a)]
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
             unread += [f"{a}:{e}" for a in addresses]
     if held:

@@ -57,7 +57,7 @@ def orchestrator_refusal(raw, call):
     if write:
         return f"编排者不写代码：这一步会改仓库文件（{write}）。交给 worker（nawaban dispatch）或 subagent。"
     return (f"编排者只做编排：这一步查的是代码或数据（{read}），派 worker 查（nawaban dispatch）或派 subagent。"
-            "编排者能用 nawaban、hc、gh issue/pr 的 view 和 list、git log/status、land 一节里的合并和插件更新命令，能读 docs/agents/、AGENTS.md、CLAUDE.md。")
+            "编排者能用 nawaban、vb、hc、gh issue/pr 的 view 和 list、git log/status、land 一节里的合并和插件更新命令，能读 docs/agents/、AGENTS.md、CLAUDE.md。")
 
 
 def refusal_in_process(raw, call, command):
