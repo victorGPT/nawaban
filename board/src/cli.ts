@@ -196,7 +196,17 @@ const COMMANDS: Record<string, Command> = {
     ],
     run: async (rest) => (rest.includes('--native') ? (await import('./native-dispatch.ts')).dispatchNatively(rest.filter((word) => word !== '--native')) : (await import('./dispatch.ts')).dispatch(rest)),
   },
-  merge: { group: '派', usage: 'merge <PR>', about: '合并 PR，关票；worker 由巡检收', flags: [['--json', '输出 JSON']], run: async (rest) => (await import('./merge.ts')).merge(rest) },
+  merge: {
+    group: '派',
+    usage: 'merge <PR>',
+    about: '合并 PR，关票；worker 由巡检收',
+    flags: [
+      ['--native', '新合并，先和旧的并行：五道闸照旧，合后 vb tasks complete 关票'],
+      ['--dry-run', '只和 --native 用：判闸、说会走哪条路，不合、不写票'],
+      ['--json', '输出 JSON'],
+    ],
+    run: async (rest) => (rest.includes('--native') ? (await import('./native-merge.ts')).mergeNatively(rest.filter((word) => word !== '--native')) : (await import('./merge.ts')).merge(rest)),
+  },
   retire: {
     group: '少用',
     usage: 'retire [终端]...',
