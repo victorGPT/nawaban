@@ -158,11 +158,15 @@
   - 板进程挂了：launchd 拉起。原型里服务重启后，重启前的认领照样能完成。
 - 怎么回退：每步一个 PR，回退就是 revert。数据格式没变，不用迁回。
   - 实测：0.57.0 写过票、块和回复之后，旧版 0.53.0 的 `nawaban show`、`list`、`event note` 在同一个库上正常，新注册的块也显示出来。0.57.0 打开库前后表结构的哈希一样（`0132e6f8b8e6`），这只说明表结构没变。
-  - 没验的：旧版的 `claim`、`close`、`merge`、`okr`、`dispatch`，旧网页和 Herdr 面板，带 `sync` 的板进程来回切。`close` 试过一次，被没到期的租约拦下，不算过。
+  - 实测（NAWABAN-NEXT-02，真库只读拷贝，原生 `vb` 先写，再用 main 上的旧版 `nawaban`）：`claim`、`close`、`merge`、`okr`、`dispatch` 都过，旧网页和 Herdr 面板读的 JSON 也照常显示原生写的票、待决卡和 KR 读数。roubao 的票同样过，它的 `merge` 照设计拒合并指向 `scripts/merge.sh`。`merge` 和 `dispatch` 用的是 `gh`、`hc` 的替身和临时仓库，没碰真 PR 和终端。
+  - 回退要的条件：原生的 `BOARD_PROFILE` 要等于旧版按会话算的身份（`cc-` 加会话号前 8 位）。不等时，原生指派给 worker 名的票旧版领不到也关不了，要编排者先 `vb tasks assign <票> --pool`，持着的租约要等交还或过期（实测）。
+  - 没验的：带 `sync` 的板进程来回切；钩子（续租、进展、守卫）对原生写的票；Herdr 面板真渲染（只跑了它读的 JSON 和它的视图函数）。
   - 单向的有一条：schema 版本注册后改不了也删不掉，改就是下一个版本号。它只多占一个名字。
-  - 所以「能回退」现在只对读票、列票、记进展成立。其余动词在切真库前要在拷贝上再验一遍，验过才能说方案 B 是双向门。
+  - 所以方案 B 是双向门，前提是新 `dispatch` 把 `BOARD_PROFILE` 设成会话身份。
   - 切真库前先跑 `nawaban backup`。
-  - 同一个库里有 roubao 的 486 个线程。换板进程和改动词会同时影响 roubao 的 worker，迁移第 2 步的别名期就是为它留的，roubao 自己的 `scripts/merge.sh` 不动。
+  - 同一个库里有 roubao 的 486 个线程。换板进程和改动词会同时影响 roubao 的 worker，迁移第 2 步的别名期就是为它留的，roubao 自己的 `scripts/merge.sh` 不动。还有两件只在 roubao 上有：
+    - roubao 的票多是 GitHub 导入的，主人是 `board:client`。原生 `vb tasks assign` 指派后，worker 用原生 `vb tasks claim` 领不到（`assigned to another profile`，实测）。旧版 `claim` 会先放回公共池再领，能领到。新 `dispatch` 要照旧版这么做。
+    - roubao 在 `github-sync.json` 的 `push` 里。旧版 `claim`、`close` 会把认领和关闭推回 GitHub issue，原生 `vb tasks claim/complete` 不会，原生期间关的票 GitHub 上还开着（读代码推断，`github-push.ts:162-166`，没验）。roubao 切真库前，关票要么留在旧版 `close`，要么新脚本补上这一步。
 - 怎么迁：
   1. 0.57.0 的升级已合（#275）。
   2. 技能文档改成教原生动词。`nawaban create/show/list/claim/event/close` 改成打印等价的 `vb` 命令再执行，跑一周后删。
@@ -298,7 +302,7 @@
 9. 编排者挂 `vb wait proto --label board.task=completed`，worker 完成后 1.46 秒返回。线程内的 `vb wait --re` 8 次是 0.83 到 1.56 秒。
 10. 延迟见第 4 节的两张表。
 
-11. 回退方向：0.57.0 写过之后，0.53.0 的 `nawaban show`、`list`、`event note` 在同一个库上正常；表结构哈希前后一样。
+11. 回退方向：0.57.0 写过之后，0.53.0 的 `nawaban show`、`list`、`event note` 在同一个库上正常；表结构哈希前后一样。NAWABAN-NEXT-02 补验了 `claim`、`close`、`merge`、`okr`、`dispatch`、旧网页和 Herdr 面板，都过，条件见第 3 节方案 B 的「怎么回退」。
 
 没验证的：inspector 里点 unblock（只读了文档）；带 `sync` 的自挂载板进程（现在的 `serve` 就是这么挂的，所以没重做）；新 `dispatch`、`merge`、`sweep` 三个脚本本身。
 
@@ -308,7 +312,7 @@
 
 - 它把 86% 的命令量交给原生，这部分自有代码归零。
 - 它留下的四个脚本，每一个都有在用的证据，原生也确实没有。
-- 数据不用迁。回退目前只验了读票、列票、记进展，其余动词切真库前要再验。
+- 数据不用迁。回退的五个动词和网页、面板都在拷贝上验过，条件是原生身份和旧版会话身份一致。
 - 它回答了你的担心：板现在就是没打补丁的原包，B 之后自有代码连包一层都不包了，以后升级只改版本号。
 
 不选 A，因为派活 7 天 235 次、合并 3 天 52 次、读数 7 天 496 条、GitHub 消息 2,303 条，砍掉都会坏。不选 C，因为它只赢在命令延迟。
