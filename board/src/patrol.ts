@@ -10,7 +10,7 @@ import { retiringByItselfIsOff } from './owed.ts'
 import { short } from './orchestrator.ts'
 import { boardData, tasksOf } from './views.ts'
 import { mainCheckoutRealPathOf } from './host.ts'
-import { AT_A_DIALOG, saidBeforeTheTicketWasTakenOnAgain, stallOf, type Row as NeedsYouRow, type Stall } from './needs-you.ts'
+import { AT_A_DIALOG, saidBeforeTheTicketWasTakenOnAgain, stallOf, STUCK_AFTER_IDLE_MINUTES, type Row as NeedsYouRow, type Stall } from './needs-you.ts'
 
 const exec = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
@@ -30,7 +30,6 @@ const { heldTicketState } = (await import(new URL('../../herdr/mods/nawaban-boar
 export const PATROL_EVERY_MS = 5 * 60_000
 const MINUTE_MS = 60_000
 const RETIRING_ONE_REPOSITORY_AT_MOST_MS = 8 * MINUTE_MS
-const STUCK_AFTER_IDLE_MINUTES = 15
 const UNCLAIMED_AFTER_MINUTES = 10
 const SAID_BLOCKED_ON_THE_TICKET = /受阻/
 const LAST_LINE_CHARS = 80
