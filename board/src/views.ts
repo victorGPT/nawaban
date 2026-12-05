@@ -37,6 +37,8 @@ const movesOnlyTheLiveProgress = (e: BoardEventView) => {
   const { set, unset } = e.payload as { set: Record<string, string>; unset: string[] }
   return [...Object.keys(set), ...unset].every((k) => LIVE_LABELS.includes(k))
 }
+const WRITTEN_BY_THE_PATROL = /^\s*(?:巡检：|停滞：)/
+const writtenByThePatrol = (e: BoardEventView) => e.type === 'message.posted' && WRITTEN_BY_THE_PATROL.test(e.message?.text ?? '')
 const data = (m: MessageView, name: string) =>
   m.blocks.find((b) => b.schema === name && b.data)?.data as Record<string, unknown> | undefined
 
@@ -83,7 +85,7 @@ function takeIn(feed: Feed, e: BoardEventView) {
   if (!thread) return
   const h = feed.histories.get(thread) ?? { replies: [], holds: [], done: null, active: 0 }
   feed.histories.set(thread, h)
-  if (!movesOnlyTheLiveProgress(e)) h.active = Math.max(h.active, at)
+  if (!movesOnlyTheLiveProgress(e) && !writtenByThePatrol(e)) h.active = Math.max(h.active, at)
   if (e.type === 'message.posted' && m && !m.deleted && !feed.seen.has(m.id)) {
     feed.seen.add(m.id)
     const reply = { message: m, at, by: windowProfileElseName(p.by?.actor ?? '') }

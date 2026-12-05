@@ -199,6 +199,24 @@ it('records 停滞 on the ticket, once and without waking the orchestrator, for 
   expect(await ticketSays(id)).toEqual(['停滞：没心跳 25 分钟'])
 })
 
+it('does not take its own 停滞 note for a heartbeat, so a worker still silent is not recorded again', async () => {
+  await freshProject('p-still-silent')
+  const now = Date.now()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(now - 25 * MINUTE)
+    const id = await heldBy('p-still-silent', 'H-4', 't54')
+    await terminals({ t54: working(now - 30 * MINUTE) })
+    for (const later of [0, 5, 25]) {
+      vi.setSystemTime(now + later * MINUTE)
+      await patrolOnce(team, boardDir, now + later * MINUTE)
+    }
+    expect(await ticketSays(id)).toEqual(['停滞：没心跳 25 分钟'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('counts the progress hook as a heartbeat, so a worker it stamped within 20 minutes is not stalled', async () => {
   await freshProject('p-beating')
   const id = await heldBy('p-beating', 'H-2', 't52')
