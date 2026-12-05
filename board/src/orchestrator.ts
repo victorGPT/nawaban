@@ -38,6 +38,7 @@ export function status(argv: string[], team: Team, dir: string): Promise<number>
       if (!project) throw new Refused(`不知道看哪个项目：${process.cwd()} 不在 repos.json 的任何仓库里`, 2, '加 --project <项目>')
       return whatThisSessionHasNotSeenPrinted(team, project, dir, values.unseen)
     }
+    if (!values.json) process.stdout.write(`${await (await import('./needs-you.ts')).needsYouNow(team, dir, project)}\n\n`)
     await shown(!!values.json)(['tasks', ...(project ? [project] : []), '--limit', String(TASKS_LISTED_AT_MOST)])
     const fromThePage = values.json ? '' : await whatThePageWrote(team, project)
     if (fromThePage) process.stdout.write(`\n${fromThePage}\n`)

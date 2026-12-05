@@ -184,3 +184,39 @@ it('skips the round when hc cannot list terminals, rather than calling every hol
   await patrolOnce(team, boardDir, Date.now())
   expect(await sent()).toEqual([])
 })
+
+const working = (sinceMs: number) => ({ status: { app: 'claude-code', state: 'working', msg: 'Run tests' }, status_ms: sinceMs })
+const ticketSays = async (id: string) => (await team.thread(id)).replies.map((r) => r.text)
+
+it('records 停滞 on the ticket, once and without waking the orchestrator, for a working worker with no heartbeat for 20 minutes', async () => {
+  await freshProject('p-silent')
+  const id = await heldBy('p-silent', 'H-1', 't51')
+  const now = Date.now() + 25 * MINUTE
+  await terminals({ t51: working(now - 30 * MINUTE) })
+  await patrolOnce(team, boardDir, now)
+  await patrolOnce(team, boardDir, now + 5 * MINUTE)
+  expect(await sent()).toEqual([])
+  expect(await ticketSays(id)).toEqual(['停滞：没心跳 25 分钟'])
+})
+
+it('counts the progress hook as a heartbeat, so a worker it stamped within 20 minutes is not stalled', async () => {
+  await freshProject('p-beating')
+  const id = await heldBy('p-beating', 'H-2', 't52')
+  const now = Date.now() + 25 * MINUTE
+  await team.label(id, { set: { progress: 'edited', 'progress.at': String(Math.floor((now - 5 * MINUTE) / 1000)) } })
+  await terminals({ t52: working(now - 30 * MINUTE) })
+  await patrolOnce(team, boardDir, now)
+  expect(await ticketSays(id)).toEqual([])
+})
+
+it('records 停滞 on the ticket for a worker stuck at a permission dialog over 20 minutes, and not before', async () => {
+  await freshProject('p-dialog')
+  const id = await heldBy('p-dialog', 'H-3', 't53')
+  const now = Date.now()
+  await terminals({ t53: { status: { app: 'claude-code', state: 'blocked', msg: 'Allow Bash?' }, status_ms: now - 15 * MINUTE } })
+  await patrolOnce(team, boardDir, now)
+  expect(await ticketSays(id)).toEqual([])
+  await patrolOnce(team, boardDir, now + 7 * MINUTE)
+  expect(await ticketSays(id)).toEqual(['停滞：卡在确认弹窗 22 分钟'])
+  expect(await sent()).toEqual([])
+})
