@@ -19,15 +19,18 @@ require_prerequisites() {
   command -v node >/dev/null || fail "没有 node，要 22.18 或更新"
   node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' ||
     fail "node $(node -v) 太旧，要 22.18 或更新"
+  command -v bun >/dev/null || fail "没有 bun（curl -fsSL https://bun.sh/install | bash）"
+  command -v go >/dev/null || fail "没有 go"
   command -v pnpm >/dev/null || fail "没有 pnpm（npm install -g pnpm）"
   command -v claude >/dev/null || fail "没有 Claude Code 的 claude 命令"
 }
 
 install_dependencies_and_build_the_page() {
-  say "装 board 依赖、构建网页"
+  say "装 board 依赖、构建网页与极速二进制"
   pnpm --dir "$plugin/board" install --frozen-lockfile --silent
   pnpm --dir "$plugin/web" install --frozen-lockfile --silent
   pnpm --dir "$plugin/web" build >/dev/null
+  (cd "$plugin" && bun run build) >/dev/null
 }
 
 install_the_claude_code_plugin() {
@@ -38,14 +41,9 @@ install_the_claude_code_plugin() {
 }
 
 write_the_nawaban_command() {
-  say "写 $bin_dir/nawaban"
+  say "链接 $bin_dir/nawaban -> $plugin/dist/nawaban"
   mkdir -p "$bin_dir"
-  cat > "$bin_dir/nawaban" <<EOF
-#!/bin/sh
-export NAWABAN_BOARD_DIR="\${NAWABAN_BOARD_DIR:-$board_dir}" NAWABAN_BOARD_PORT="\${NAWABAN_BOARD_PORT:-$port}"
-exec "$(command -v node)" "$plugin/board/src/cli.ts" "\$@"
-EOF
-  chmod 755 "$bin_dir/nawaban"
+  ln -sf "$plugin/dist/nawaban" "$bin_dir/nawaban"
 }
 
 write_the_vb_command() {

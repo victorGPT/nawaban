@@ -11,6 +11,8 @@ import { deliverAsSignedWebhook, importOnlySync, pollRepo, recordRound, refusing
 import { markerOf, openIssuesWithoutAnOpenTask, settleIssueTasks } from '../src/github-tasks.ts'
 import { pushRepo, writtenHereFirst, type Poster } from '../src/github-push.ts'
 import { editingAsTheRootsAuthor, listen, verifier } from '../src/server.ts'
+import { BoardReadCache, findProjectByPath, type BoardHandle } from '../src/daemon-store.ts'
+import { handleHook, resetHookCaches } from '../src/hook-engine.ts'
 import { registerSchemas } from '../src/schemas.ts'
 
 const ROOT = new URL('../..', import.meta.url).pathname
@@ -122,7 +124,12 @@ function run(what: string[], cwd: string, input = '') {
     child.stdin!.end(input)
   })
 }
-const hook = (name: string, checkout: string, input: Record<string, unknown> = {}) => run(['sh', join(HOOKS, name)], checkout, JSON.stringify({ session_id: SESSION, cwd: checkout, ...input }))
+const hook = async (event: string, checkout: string, input: Record<string, unknown> = {}) => {
+  resetHookCaches()
+  const handle: BoardHandle = { board: team, dir, remote: false, cache: new BoardReadCache(), close: async () => {} }
+  const v = await handleHook(handle, 'claude', event, JSON.stringify({ session_id: SESSION, cwd: checkout, ...input }), { cwd: checkout, env })
+  return { code: v.exitCode, out: v.stdout ?? '', err: v.stderr ?? '' }
+}
 const nawaban = async (checkout: string, ...argv: string[]) => {
   const r = await run(['node', CLI, ...argv], checkout)
   expect(r.code, `${argv.join(' ')}: ${r.err}`).toBe(0)
@@ -131,7 +138,7 @@ const nawaban = async (checkout: string, ...argv: string[]) => {
 const shownAt = async (checkout: string, ref: string) =>
   JSON.parse(await nawaban(checkout, 'show', ref, '--json')) as { message: { text: string; task: { state: string; claim: { actor: string } } }; replies: { text: string }[] }
 async function pendingLine(checkout: string, session: string) {
-  const r = await hook('inbox.sh', checkout, { session_id: session, stop_hook_active: false })
+  const r = await hook('Stop', checkout, { session_id: session, stop_hook_active: false })
   expect(r.code, r.err).toBe(0)
   return r.out.trim() ? (JSON.parse(r.out).systemMessage as string) : null
 }
@@ -166,11 +173,12 @@ describe('编排者窗口：GitHub 同步仓库和板上项目结果相同', () 
   for (const { project, key, title, raise, settle } of orchestratorScenarios) {
     it(`${project}：开工打出索引，记一件待决后提示行列出它，再一轮说无变化，答了以后归零`, EVERY_STEP_STARTS_A_NODE_OR_A_SHELL, async () => {
       const checkout = checkouts[project]!
-      expect((await run(['node', join(HOOKS, 'route.mjs'), checkout], checkout)).out).toBe(`board ${project}\n`)
-      const start = await hook('leader-index.sh', checkout)
+      expect(findProjectByPath(dir, checkout)?.name).toBe(project)
+      const start = await hook('SessionStart', checkout)
       expect(start.code, start.err).toBe(0)
-      expect(start.err).toContain(`vb tasks ${project} --limit 500\n`)
-      expect(start.out).toContain('规矩正文')
+      const startCtx = JSON.parse(start.out).hookSpecificOutput.additionalContext as string
+      expect(startCtx).toContain(`[nawaban:${project}]`)
+      expect(startCtx).toContain('规矩正文')
       const session = `s-${project}`
       expect(await pendingLine(checkout, session)).toBe('待决 0 件')
       expect(await pendingLine(checkout, session)).toBeNull()
@@ -178,7 +186,8 @@ describe('编排者窗口：GitHub 同步仓库和板上项目结果相同', () 
       await raise()
       expect(await pendingLine(checkout, session)).toMatch(new RegExp(`^待决 1 件：${key} \\S.*｜说「同步」看待决$`))
       expect(await pendingLine(checkout, session)).toBe('待决 1 件（无变化）')
-      expect((await hook('leader-index.sh', checkout)).out).toMatch(new RegExp(`blocked +${title}`))
+      const afterRaise = JSON.parse((await hook('SessionStart', checkout)).out).hookSpecificOutput.additionalContext as string
+      expect(afterRaise).toContain(title)
 
       await settle()
       expect(await pendingLine(checkout, session)).toBe('待决 0 件')
@@ -217,8 +226,8 @@ describe('同步仓库的待决', () => {
     }
     const id = (await team.tasks.list({ state: 'all', label: { key: 'ROUBAO-1730' } })).tasks[0]!.message.id
     await writeFile(join(tmp, 'gh.log'), '')
-    const r = await hook('ask-guard.sh', checkouts.roubao!, { stop_hook_active: false, last_assistant_message: `你定。\n\n${block('nawaban-ask-request@1', card)}\n` })
-    expect([r.code, r.out, r.err]).toEqual([0, '', ''])
+    const r = await hook('Stop', checkouts.roubao!, { stop_hook_active: false, last_assistant_message: `你定。\n\n${block('nawaban-ask-request@1', card)}\n` })
+    expect([r.code, r.err]).toEqual([0, ''])
     expect(await readFile(join(tmp, 'gh.log'), 'utf8')).toBe('')
     const { ticket, ...asked } = card
     expect((await team.thread(id)).replies.flatMap((m) => m.blocks).filter((b) => b.schema === 'nawaban-ask').map((b) => b.data)).toEqual([asked])
