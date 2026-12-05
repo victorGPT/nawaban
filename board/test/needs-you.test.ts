@@ -18,6 +18,7 @@ it('groups what waits on a person by why, one line per ticket, and leaves out ti
     row('SAID-1', { progress: { body: '受阻（动手），详情在票上', at: secondsAgo(40) } }),
     row('SAID-2', { progress: { body: '受阻（其他），等上游修 bug', at: secondsAgo(40) } }),
     row('SAID-3', { progress: { body: '受阻（确认），登录弹窗', at: secondsAgo(40) } }),
+    row('QUEUED-1', { unclaimed_dispatch: { terminal: 't1', at: secondsAgo(3) } }),
     row('TRUST-1', { unclaimed_dispatch: { terminal: 't5', at: secondsAgo(3) } }),
     row('IDLE-1', { progress: { body: '已完成：一半', at: secondsAgo(40) } }),
   ]

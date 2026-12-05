@@ -68,7 +68,9 @@ export function needsYouOf(row: Row, window: Window | null | undefined, now: num
 }
 
 export function needsYouText(rows: Row[], windowOf: (terminal: string) => Window | null | undefined, now: number): string {
-  const found = rows.flatMap((r) => {
+  const holding = new Set(rows.flatMap((r) => (r.session && r.terminal ? [r.terminal] : [])))
+  const queuedBehindAnother = (r: Row) => !r.session && holding.has(r.unclaimed_dispatch?.terminal ?? '')
+  const found = rows.filter((r) => !queuedBehindAnother(r)).flatMap((r) => {
     const watched = watchedTerminalOf(r)
     const needs = needsYouOf(r, watched ? windowOf(watched) : undefined, now)
     return needs ? [{ ...needs, id: r.id }] : []
