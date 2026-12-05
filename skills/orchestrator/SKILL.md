@@ -20,7 +20,7 @@ disable-model-invocation: true
 
 ## dispatch：派活、返工、重试、worker 窗口关了
 
-默认 `nawaban dispatch <票>`，一票一个新 worker，自己不持票；要新 worker 知道的先记到票上。它自己接原票的分支、PR 和报告。
+默认 `nawaban dispatch <票>`，一票一个新 worker，自己不持票；票上 `model=`、`effort=` label 定它的模型和 effort，`--model` 覆盖；要新 worker 知道的先记到票上。它自己接原票的分支、PR 和报告。
 
 nawaban 自己的票加 `--native`：建 worktree、把票指派给新会话的身份 `cc-<会话号前 8 位>`、起 agent 并在环境里带 `BOARD_PROFILE`，worker 直接用 `vb` 领票和记事件。它不接原票的 PR 和报告，只接本地 `wt/<票>` 分支上的提交，不收 `--to`、`--name`、`--agent`；要这些就不加。它派出的 worker 收尾跑 `nawaban merge <PR> --native`：五道闸和旧版一样，合后用原生 `vb tasks complete` 关票，`--dry-run` 只判闸不合。
 
@@ -47,7 +47,7 @@ nawaban 自己的票加 `--native`：建 worktree、把票指派给新会话的�
 
 ## report：决策者要进展、OKR、状态
 
-每周一次，或决策者要时：只摆 `nawaban okr` 和 `vb tasks <p>` 打印的数，不估、不提问。四栏各项一行带 KEY，空栏不写：Progress（KR 现值/目标、比一周前，没过线的在前）、Blocked（停滞）、Delegated decisions（你记过 `kr` 的 decision）、Gates（等你）。他说「同步」→ 逐条给待决。
+每周一次，或决策者要时：只摆 `nawaban okr` 和 `vb tasks <p>` 打印的数，不估、不提问。四栏各项一行带 KEY，空栏不写：Progress（KR 现值/目标、比一周前，没过线的在前）、Blocked（停滞）、Delegated decisions（你记过 `kr` 的 decision）、Gates（等你）；Blocked 和 Gates 照 `nawaban status` 顶上的「等你」分组。他说「同步」→ 逐条给待决。
 
 ## intake：提示里有 `## 网页已答` 或 `## 收件箱`
 

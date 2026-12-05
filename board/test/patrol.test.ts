@@ -184,3 +184,80 @@ it('skips the round when hc cannot list terminals, rather than calling every hol
   await patrolOnce(team, boardDir, Date.now())
   expect(await sent()).toEqual([])
 })
+
+const working = (sinceMs: number) => ({ status: { app: 'claude-code', state: 'working', msg: 'Run tests' }, status_ms: sinceMs })
+const ticketSays = async (id: string) => (await team.thread(id)).replies.map((r) => r.text)
+
+it('records 停滞 on the ticket, once and without waking the orchestrator, for a working worker with no heartbeat for 20 minutes', async () => {
+  await freshProject('p-silent')
+  const id = await heldBy('p-silent', 'H-1', 't51')
+  const now = Date.now() + 25 * MINUTE
+  await terminals({ t51: working(now - 30 * MINUTE) })
+  await patrolOnce(team, boardDir, now)
+  await patrolOnce(team, boardDir, now + 5 * MINUTE)
+  expect(await sent()).toEqual([])
+  expect(await ticketSays(id)).toEqual(['停滞：没心跳 25 分钟'])
+})
+
+it('does not take its own 停滞 note for a heartbeat, so a worker still silent is not recorded again', async () => {
+  await freshProject('p-still-silent')
+  const now = Date.now()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(now - 25 * MINUTE)
+    const id = await heldBy('p-still-silent', 'H-4', 't54')
+    await terminals({ t54: working(now - 30 * MINUTE) })
+    for (const later of [0, 5, 25]) {
+      vi.setSystemTime(now + later * MINUTE)
+      await patrolOnce(team, boardDir, now + later * MINUTE)
+    }
+    expect(await ticketSays(id)).toEqual(['停滞：没心跳 25 分钟'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('leaves alone a ticket held for a person, though the window that held it still works', async () => {
+  await freshProject('p-waiting')
+  const { task } = await team.as(null).tasks.create('p-waiting', { id: 'H-5', text: 'H-5', labels: { key: 'H-5' } })
+  const id = task.id
+  const claim = await team.as('cc-bbbb2222').tasks.claim(id, { lease: 3600 })
+  await team.label(id, { set: { terminal: 't55' } })
+  await claim.block('要你上传文件', { kind: 'needs_input' })
+  const now = Date.now() + 25 * MINUTE
+  await terminals({ t55: working(now - 30 * MINUTE) })
+  await patrolOnce(team, boardDir, now)
+  expect(await ticketSays(id)).toEqual([])
+})
+
+it('records 停滞 on the ticket for a dispatched worker stuck at the trust dialog before it could claim', async () => {
+  await freshProject('p-trust')
+  const { task } = await team.as(null).tasks.create('p-trust', { id: 'H-6', text: 'H-6', labels: { key: 'H-6' } })
+  await team.reply(task.id, block('nawaban-dispatch@2', { worker: 'w', terminal: 't56', accept: 'a', orchestrator: ORCH }))
+  const now = Date.now()
+  await terminals({ t56: { status: { app: 'claude-code', state: 'blocked', msg: 'Trust this folder?' }, status_ms: now - 22 * MINUTE } })
+  await patrolOnce(team, boardDir, now)
+  expect((await ticketSays(task.id)).slice(1)).toEqual(['停滞：卡在确认弹窗 22 分钟'])
+})
+
+it('counts the progress hook as a heartbeat, so a worker it stamped within 20 minutes is not stalled', async () => {
+  await freshProject('p-beating')
+  const id = await heldBy('p-beating', 'H-2', 't52')
+  const now = Date.now() + 25 * MINUTE
+  await team.label(id, { set: { progress: 'edited', 'progress.at': String(Math.floor((now - 5 * MINUTE) / 1000)) } })
+  await terminals({ t52: working(now - 30 * MINUTE) })
+  await patrolOnce(team, boardDir, now)
+  expect(await ticketSays(id)).toEqual([])
+})
+
+it('records 停滞 on the ticket for a worker stuck at a permission dialog over 20 minutes, and not before', async () => {
+  await freshProject('p-dialog')
+  const id = await heldBy('p-dialog', 'H-3', 't53')
+  const now = Date.now()
+  await terminals({ t53: { status: { app: 'claude-code', state: 'blocked', msg: 'Allow Bash?' }, status_ms: now - 15 * MINUTE } })
+  await patrolOnce(team, boardDir, now)
+  expect(await ticketSays(id)).toEqual([])
+  await patrolOnce(team, boardDir, now + 7 * MINUTE)
+  expect(await ticketSays(id)).toEqual(['停滞：卡在确认弹窗 22 分钟'])
+  expect(await sent()).toEqual([])
+})

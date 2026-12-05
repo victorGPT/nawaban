@@ -195,7 +195,9 @@ it('names on stderr the vb line each read runs, the KEY lookup first, and refuse
       "code": 0,
       "err": "vb tasks p-status --limit 500
     ",
-      "out": "#19  ready      待办的票                            key=OUT-6 priority=P2
+      "out": "等你 0 件
+
+    #19  ready      待办的票                            key=OUT-6 priority=P2
     ",
     }
   `)

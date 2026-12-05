@@ -10,20 +10,14 @@ import { retiringByItselfIsOff } from './owed.ts'
 import { short } from './orchestrator.ts'
 import { boardData, tasksOf } from './views.ts'
 import { mainCheckoutRealPathOf } from './host.ts'
+import { AT_A_DIALOG, stallOf, STUCK_AFTER_IDLE_MINUTES, type Row as NeedsYouRow, type Stall } from './needs-you.ts'
 
 const exec = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
 type Team = ReturnType<typeof board>
-type Row = {
-  id: string
-  status: string
-  session: string | null
-  terminal: string | null
-  waiting?: string | null
-  progress?: { body: string } | null
-  unclaimed_dispatch?: { terminal: string; at: number } | null
-}
-type Kind = '卡住' | '没领' | '掉线'
+type Row = NeedsYouRow & { status: string; unclaimed_dispatch?: { terminal: string; at: number } | null }
+type Kind = '卡住' | '没领' | '掉线' | Stall['why']
+const STALLS_GO_ON_THE_TICKET: Kind[] = ['没心跳', '卡在确认弹窗']
 type Finding = { project: string; task: string; terminal: string; kind: Kind; minutes: number; last: string }
 type Reported = Record<string, Kind>
 type Unread = { unread: string }
@@ -36,7 +30,6 @@ const { heldTicketState } = (await import(new URL('../../herdr/mods/nawaban-boar
 export const PATROL_EVERY_MS = 5 * 60_000
 const MINUTE_MS = 60_000
 const RETIRING_ONE_REPOSITORY_AT_MOST_MS = 8 * MINUTE_MS
-const STUCK_AFTER_IDLE_MINUTES = 15
 const UNCLAIMED_AFTER_MINUTES = 10
 const SAID_BLOCKED_ON_THE_TICKET = /受阻/
 const LAST_LINE_CHARS = 80
@@ -50,6 +43,9 @@ async function findingOf(project: string, row: Row, live: Set<string>, holding: 
   const unclaimed = row.unclaimed_dispatch
   if (!row.session) {
     if (!unclaimed || !live.has(unclaimed.terminal) || holding.has(unclaimed.terminal)) return null
+    const starting = await terminalOf(unclaimed.terminal)
+    const atTheTrustDialog = starting?.status?.state === AT_A_DIALOG ? stallOf(row, starting, now) : null
+    if (atTheTrustDialog) return at(unclaimed.terminal, atTheTrustDialog.why, atTheTrustDialog.minutes)
     const minutes = Math.floor((now - unclaimed.at * 1000) / MINUTE_MS)
     return minutes >= UNCLAIMED_AFTER_MINUTES ? at(unclaimed.terminal, '没领', minutes, await lastLineOf(unclaimed.terminal)) : null
   }
@@ -59,9 +55,12 @@ async function findingOf(project: string, row: Row, live: Set<string>, holding: 
   if (!seen) return { unread: problemKey({ project, task: row.id, terminal: row.terminal }) }
   const word = seen.status?.state ?? ''
   const minutes = seen.status_ms ? Math.floor((now - seen.status_ms) / MINUTE_MS) : 0
-  if (word === 'working') return null
-  const window = { status: SITTING_AT_THE_PROMPT.includes(word) ? 'idle' : word }
-  const stuck = heldTicketState(row, window) === 'stopped' && minutes >= STUCK_AFTER_IDLE_MINUTES && !SAID_BLOCKED_ON_THE_TICKET.test(row.progress?.body ?? '')
+  const saidBlocked = SAID_BLOCKED_ON_THE_TICKET.test(row.progress?.body ?? '') && !row.progress_predates_pickup
+  if (!SITTING_AT_THE_PROMPT.includes(word)) {
+    const stall = saidBlocked || row.waiting ? null : stallOf(row, seen, now)
+    return stall ? at(row.terminal, stall.why, stall.minutes) : null
+  }
+  const stuck = heldTicketState(row, { status: 'idle' }) === 'stopped' && minutes >= STUCK_AFTER_IDLE_MINUTES && !saidBlocked
   return stuck ? at(row.terminal, '卡住', minutes, short(seen.status?.msg || (await screenTail(row.terminal)).at(-1) || '', LAST_LINE_CHARS)) : null
 }
 
@@ -71,6 +70,7 @@ async function lastLineOf(terminal: string): Promise<string> {
 }
 
 export function patrolLine(f: Finding): string {
+  if (STALLS_GO_ON_THE_TICKET.includes(f.kind)) return `停滞：${f.kind} ${f.minutes} 分钟`
   const last = f.last ? `，最后一行：${f.last}` : ''
   if (f.kind === '卡住') return `巡检：${f.terminal} 卡住 ${f.minutes} 分钟，持 ${f.task}${last}`
   if (f.kind === '没领') return `巡检：${f.terminal} 被指派 ${f.task} ${f.minutes} 分钟没认领${last}`
@@ -93,7 +93,7 @@ async function rememberWhole(dir: string, reported: Reported) {
 
 async function delivered(team: Team, f: Finding, orch: string | null): Promise<boolean> {
   const line = patrolLine(f)
-  if (orch && (await sentTo(orch, line))) return true
+  if (orch && !STALLS_GO_ON_THE_TICKET.includes(f.kind) && (await sentTo(orch, line))) return true
   const task = (await tasksOf(team, f.project)).find((m) => (m.labels.key ?? `#${m.id}`) === f.task)
   if (!task) return false
   await team.reply(task.id, line)

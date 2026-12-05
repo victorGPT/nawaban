@@ -145,7 +145,7 @@ it('starts the worker in its own worktree, briefed to report to the orchestrator
   expect(run).toMatch(/^run --bg --outlive-parent --json --name d-go /)
   expect(run).toContain(`--name d-go --cwd ${join(tmp, 'repo-d-go')} env NAWABAN_BOARD_DIR=${join(tmp, 'board')} BOARD_URL=${url} CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n D-GO D-GO --model opus`)
   expect(run).toContain(`nawaban tell D-GO "完成 PR #<号>"`)
-  expect(run).toContain(`nawaban tell D-GO "受阻，详情在票上"`)
+  expect(run).toContain(`nawaban tell D-GO "受阻（<决定|确认|动手|其他>），详情在票上"`)
   expect(run).toContain('nawaban merge <PR 号>')
   expect(run).toContain('独立的只读调用一次发完')
   expect(run).toContain('不隔几轮反复查同一状态，也不 sleep 后再查')
@@ -334,6 +334,29 @@ it.each([
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
   expect(r.hc).toContain(`--name ${name} --cwd ${join(tmp, `repo-${name}`)} env NAWABAN_BOARD_DIR=${join(tmp, 'board')} BOARD_URL=${url} ${starts}`)
+})
+
+it.each([
+  { key: 'D-LABELLED', model: [], starts: 'claude -n D-LABELLED D-LABELLED --model sonnet --effort high /pstack:poteto-mode', recorded: 'sonnet' },
+  { key: 'D-OVERRIDDEN', model: ['--model', 'haiku'], starts: 'claude -n D-OVERRIDDEN D-OVERRIDDEN --model haiku --effort high /pstack:poteto-mode', recorded: 'haiku' },
+  { key: 'D-CODEX-LABELLED', model: ['--agent', 'codex'], starts: 'codex -m sonnet -c model_reasoning_effort=high 任务：', recorded: 'sonnet' },
+])('runs the model and effort the ticket labels, unless --model names another: $starts', async ({ key, model, starts, recorded }) => {
+  const id = (await team.as(null).tasks.create('nawaban', { id: key, text: `${key}\n\n${CRITERIA}`, labels: { key, model: 'sonnet', effort: 'high' } })).task.id
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111([key, ...model, '--brief', 'b'], { HC_ORCH: 'to1' })
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(r.hc).toContain(starts)
+  expect((await replies(id))[0]?.blocks).toMatchObject([{ schema: 'nawaban-dispatch', data: { model: recorded } }])
+})
+
+it('records a blocked report on the ticket with its reason, so status can group it', async () => {
+  const id = await dispatchedBy('T-WHY', 'tgone')
+  const r = await tellAsWorker(['T-WHY', '受阻（动手），详情在票上'], { HC_ORCH: 'to1' })
+  expect(r.code).toBe(0)
+  expect(sent(r.hc)).toEqual(['send to1 回报：T-WHY 受阻（动手），详情在票上'])
+  expect((await replies(id)).at(-1)?.text).toBe('受阻（动手），详情在票上')
+  const unsent = await dispatchedBy('T-WHY-UNSENT', 'tgone')
+  await tellAsWorker(['T-WHY-UNSENT', '受阻，详情在票上'], {})
+  expect((await replies(unsent)).map((m) => m.text).slice(1)).toEqual(['受阻（其他），详情在票上'])
 })
 
 it('hands the worker the Codex config the dispatcher runs under', async () => {
@@ -532,7 +555,7 @@ it('tells the new orchestrator of this repository once the one the dispatch reco
   await dispatchedBy('T-SWAP', 'tolda')
   const r = await tellAsWorker(['T-SWAP', '受阻，详情在票上'], { HC_ORCH: 'tnewb' })
   expect(r.code).toBe(0)
-  expect(sent(r.hc)).toEqual(['send tnewb 回报：T-SWAP 受阻，详情在票上'])
+  expect(sent(r.hc)).toEqual(['send tnewb 回报：T-SWAP 受阻（其他），详情在票上'])
 })
 
 it('tells the orchestrator that dispatched from another repository, even though this repository has its own', async () => {

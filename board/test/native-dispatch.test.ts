@@ -91,6 +91,20 @@ it('starts the worker under a fresh session whose profile alone may claim the ti
   expect(read).toMatch(new RegExp(`${as} via victor .*\\n\\s+进展`))
 })
 
+it('runs the model and effort the ticket labels, and --model still overrides the model', async () => {
+  const id = (await vb({}, 'tasks', 'create', 'nawaban', '--label', 'key=N-MODEL', '--label', 'model=sonnet', '--label', 'effort=high', '--', `N-MODEL\n\n${CRITERIA}`)).stdout.trim()
+  const r = await dispatchFromTheOrchestrator(['N-MODEL', '--native'])
+  expect(r.code).toBe(0)
+  expect(r.hc).toMatch(/ --model sonnet --effort high \/pstack:poteto-mode /)
+  expect(r.hc).toContain('nawaban tell N-MODEL "受阻（<决定|确认|动手|其他>），详情在票上"')
+  await vbAs(profileStarted(r.hc)![1]!, 'tasks', 'release', id).catch(() => undefined)
+  await exec('git', ['-C', repo, 'worktree', 'remove', '--force', join(tmp, 'repo-n-model')])
+  await vb({}, 'tasks', 'assign', id, '--pool')
+  const over = await dispatchFromTheOrchestrator(['N-MODEL', '--native', '--model', 'haiku'])
+  expect(over.code).toBe(0)
+  expect(over.hc).toMatch(/ --model haiku --effort high \/pstack:poteto-mode /)
+})
+
 it('puts a ticket another principal owns back in the pool, so the worker can claim it under its own name', async () => {
   const { task } = await team.tasks.create('nawaban', { text: `N-SYNCED\n\n${CRITERIA}`, labels: { key: 'N-SYNCED' } })
   expect(task.task?.owner).toBe('board:client')

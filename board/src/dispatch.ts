@@ -16,6 +16,7 @@ import { byTier } from './priority.ts'
 import { lastDispatchOf, lastDispatchReplyOf, orchestratorFor, orchestratorToReportTo, sentTo, SITTING_AT_THE_PROMPT, terminalOf, terminalsThatMayBeWorkers, workerProfileOf, type Dispatched, type Terminal } from './terminals.ts'
 import { all, everyReplyOf, key, labelTerminalThePanelReadsWhileClaimed, live, profile, resolve, row, state, tiersAcrossEveryProjectSoATicketBlockingAnotherProjectsRisesToo } from './tasks.ts'
 import { answer, EXIT, Refused, type Said } from './said.ts'
+import { blockedReportWithItsReason } from './needs-you.ts'
 
 const exec = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
@@ -28,10 +29,11 @@ const CLAUDE_MODEL_WHEN_NONE_IS_NAMED = 'opus'
 const ENV_LEAVING_THE_INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES = { claude: ['CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false'], codex: [], agy: [] }
 const WORKER_TITLE_TASK_CHARS = 24
 const CONVENTIONAL_PREFIX = /^\s*[a-z]+(?:\(([^)]*)\))?!?:\s*/i
+type Runs = { model: string | undefined; effort: string | undefined }
 const WORKER_ARGV = {
-  claude: (model: string | undefined, brief: string, title?: string) => ['claude', ...(title ? ['-n', title] : []), '--model', model ?? CLAUDE_MODEL_WHEN_NONE_IS_NAMED, `/pstack:poteto-mode ${brief}`],
-  codex: (model: string | undefined, brief: string) => ['codex', ...(model ? ['-m', model] : []), brief],
-  agy: (model: string | undefined, brief: string) => ['agy', ...(model ? ['--model', model] : []), '-i', brief],
+  claude: ({ model, effort }: Runs, brief: string, title?: string) => ['claude', ...(title ? ['-n', title] : []), '--model', model ?? CLAUDE_MODEL_WHEN_NONE_IS_NAMED, ...(effort ? ['--effort', effort] : []), `/pstack:poteto-mode ${brief}`],
+  codex: ({ model, effort }: Runs, brief: string) => ['codex', ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : []), brief],
+  agy: ({ model, effort }: Runs, brief: string) => ['agy', ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), '-i', brief],
 }
 
 const DUTY_THEN_TASK = ' | '
@@ -63,7 +65,7 @@ const isAgent = (name: string): name is Agent => Object.hasOwn(WORKER_ARGV, name
 const USAGE = `用法：nawaban dispatch <票 | --name <worker> --brief "<目标、范围>" --accept "<怎样算做完>"> [--brief "<票正文之外的>"] [--check '<验收命令>']... [--agent ${Object.keys(WORKER_ARGV).join('|')}] [--model <m>] [--to <终端>]`
 const USAGE_NEXT = 'nawaban dispatch --help 看每个参数'
 
-type Args = { ref: string | undefined; name: string | undefined; brief: string; accept: string; checks: string[]; agent: Agent; model: string | undefined; to: string | undefined }
+type Args = Runs & { ref: string | undefined; name: string | undefined; brief: string; accept: string; checks: string[]; agent: Agent; to: string | undefined }
 type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null; body: string; before: Before | null }
 type Worktree = { path: string; branch: string; branchIsNew: boolean }
 export const CHECKS_NOTE = '验收检查：'
@@ -90,7 +92,7 @@ function parseDispatchArgs(argv: string[]): Args {
   const [ref] = positionals
   if (positionals.length > 1 || (ref ? a.accept : !a.name || !a.brief || !a.accept) || !isAgent(a.agent!)) throw new Refused(USAGE, 2, USAGE_NEXT)
   if (a.check?.length && !ref) throw new Refused('--check 记在票上，merge 时跑：不带票的派发没有票可记', 2)
-  return { ref, name: a.name, brief: a.brief ?? NEXT_BRIEF, accept: a.accept ?? ACCEPTED_BY_THE_BODY, checks: a.check ?? [], agent: a.agent, model: a.model, to: a.to }
+  return { ref, name: a.name, brief: a.brief ?? NEXT_BRIEF, accept: a.accept ?? ACCEPTED_BY_THE_BODY, checks: a.check ?? [], agent: a.agent, model: a.model, effort: undefined, to: a.to }
 }
 
 async function refuseBeforeAnythingStarts(a: Args): Promise<Checked> {
@@ -393,12 +395,14 @@ const checksLines = (checks: string[], ownScript: string | null) =>
 
 export const SPEND_ROUND_TRIPS_LINE = '省往返：独立的只读调用一次发完；等结果用一次阻塞等待或完成通知，不隔几轮反复查同一状态，也不 sleep 后再查；先看清一条命令返回的字段再批量写'
 
+export const reportLinesOf = (ref: string) => [`  nawaban tell ${ref} "完成 PR #<号>"`, `  nawaban tell ${ref} "受阻（<决定|确认|动手|其他>），详情在票上"`]
+
 export const REPORT_ONE_LINE_ONLY = '完成或受阻时只发下面一行，照抄其一，完成的填 PR 号。结论、实测输出、卡在哪、要谁做什么和中途进展都记在票上，不发给编排者（每条消息都会叫醒它）：'
 
 function briefReportingTo(via: ReportsVia, brief: string, accept: string, worktreeLine: string, ownScript: string | null, firstSteps: string[] = [], checks: string[] = [], peers: string[] = [], rules: string | null = null): string {
   const [task, reportLines] =
     'ref' in via
-      ? [`${via.ref}（nawaban show ${via.ref} --all 看全文和全部历史${via.issue ? `，正文 gh issue view ${via.issue}` : ''}；认领、进展、关闭用 nawaban claim|event|close 记）`, [`  nawaban tell ${via.ref} "完成 PR #<号>"`, `  nawaban tell ${via.ref} "受阻，详情在票上"`]]
+      ? [`${via.ref}（nawaban show ${via.ref} --all 看全文和全部历史${via.issue ? `，正文 gh issue view ${via.issue}` : ''}；认领、进展、关闭用 nawaban claim|event|close 记）`, reportLinesOf(via.ref)]
       : [via.name, [`  hc send ${via.orch} "回报：${via.name} 完成 PR #<号>"`, `  hc send ${via.orch} "回报：${via.name} 受阻，详情在票上"`]]
   return [
     ...(rules ? [readFirst(rules)] : []),
@@ -522,7 +526,7 @@ const envReachingThisBoardWithoutToken = () => ENV_NAMING_THIS_BOARD_AND_CODEX_C
 async function startWorkerElseRemoveWorktree(c: Checked, a: Args, wt: Worktree, brief: string): Promise<string> {
   const env = [...envReachingThisBoardWithoutToken(), ...ENV_LEAVING_THE_INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES[a.agent]]
   try {
-    const run = await exec('hc', ['run', '--bg', '--outlive-parent', '--json', '--name', terminalNameOf(c.name), '--cwd', wt.path, ...(env.length ? ['env', ...env] : []), ...WORKER_ARGV[a.agent](a.model, brief, c.task ? workerTitle(c.task.text.split('\n')[0]!, a.ref!, c.lane) : c.name)])
+    const run = await exec('hc', ['run', '--bg', '--outlive-parent', '--json', '--name', terminalNameOf(c.name), '--cwd', wt.path, ...(env.length ? ['env', ...env] : []), ...WORKER_ARGV[a.agent](a, brief, c.task ? workerTitle(c.task.text.split('\n')[0]!, a.ref!, c.lane) : c.name)])
     const address = JSON.parse(run.stdout).address
     if (!address) throw new Error(run.stdout)
     return address
@@ -576,8 +580,9 @@ const exitCodeOf = (error: unknown) =>
 
 export function dispatch(argv: string[]): Promise<number> {
   return answer(argv, async () => {
-    const a = parseDispatchArgs(argv)
-    const checked = await refuseBeforeAnythingStarts(a)
+    const asked = parseDispatchArgs(argv)
+    const checked = await refuseBeforeAnythingStarts(asked)
+    const a = { ...asked, model: asked.model ?? checked.task?.labels.model, effort: checked.task?.labels.effort }
     const lane = checked.lane ? `（泳道 ${checked.lane}）` : ''
     const crowded = await crowdedWarning(checked.root)
     if (a.to) {
@@ -625,12 +630,14 @@ export async function tell(argv: string[]): Promise<number> {
     const task = await resolve(ref)
     const key = task.labels.key ?? ref
     const orch = await orchestratorToReportTo(await mainCheckoutRealPathOf(process.cwd()), task)
-    const sent = orch !== null && (await sentTo(orch, `回报：${key} ${line}`))
+    const blocked = blockedReportWithItsReason(line)
+    if (blocked) await board().as(profile()).reply(task.id, blocked)
+    const sent = orch !== null && (await sentTo(orch, `回报：${key} ${blocked ?? line}`))
     if (sent) {
       process.stdout.write(`回报已发给 ${orch}\n`)
       return 0
     }
-    await board().as(profile()).reply(task.id, `回报未送达：${line}`)
+    if (!blocked) await board().as(profile()).reply(task.id, `回报未送达：${line}`)
     process.stderr.write(`${orch ? `hc send ${orch} 失败` : '没找到活着的编排者'}，回报记在 ${key} 上\n`)
     return 0
   } catch (error) {
