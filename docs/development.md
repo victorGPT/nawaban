@@ -1,30 +1,22 @@
 # Development
 
-## Repository layout
-
-The runtime and skill use the nawaban name; the bilingual [glossary](../GLOSSARY.md) defines the product vocabulary. The checkout ships as a Claude Code and Codex plugin.
-
+## Layout
 | Path | Contents |
 | --- | --- |
-| `board/` | The board CLI and service (`src/cli.ts`) |
-| `herdr/mods/nawaban-board/` | The Herdr panel |
-| `web/` | The web page |
-| `hooks/` | The plugin's hooks |
-| `skills/` | The skills |
-| `tests/` | Python tests |
-
-The plugin registers all its hooks in `hooks/hooks.json`.
-
-## Glossary check
-
-Run the glossary check from this repository with an existing Python environment containing pytest:
-
-```sh
-python3 -m pytest -q tests/test_glossary.py
-```
-
-The test uses only the Python standard library and does not import or execute the runtime. Missing subcommands are named in the failure message.
+| `cmd/nawaban/` | Go dumb Unix-socket forwarder (~2ms startup) |
+| `board/` | Bun daemon, single-process TS hooks, OSC 7501, `hc events` watchdog, board CLI & HTTP server |
+| `herdr/mods/nawaban-board/` | Herdr native side panel |
+| `web/` | Browser UI |
+| `skills/` | `nawaban` (worker) and `orchestrator` skills |
+| `hooks.json`, `hooks/hooks.json` | Antigravity & Claude Code hook manifests |
+| `scripts/` | Zero-comment lint (`lint.ts`) and 200-task benchmark (`bench.ts`) |
+| `tests/` | Daemon E2E (`daemon.test.ts`) and Python repository checks |
 
 ## Verification
-
-Run `uv run --no-project --python 3.12 --with pytest python -m pytest -q tests` and `node --test herdr/mods/nawaban-board/logic.test.js`. Test configuration isolates local task data and credentials and supplies subprocess imports.
+```sh
+bun run build
+bun run check
+bun run bench
+pnpm --dir board test
+uv run --no-project --python 3.12 --with pytest python -m pytest -q tests
+```

@@ -4,33 +4,20 @@ description: "把这个会话声明为本仓库的编排者。"
 disable-model-invocation: true
 ---
 
-决策者声明你为本仓库的编排者。你定、拆、派；改文件交给 worker 或 subagent。先用一行确认，照钩子打印的回：
-
-- **打印了规矩** → `<已给终端里的终端，或已把会话里的会话> 已声明为编排者，规矩已载入。`，带上 `已摘掉` 行。
-- **只有状态** → 说仓库没有 `docs/agents/orchestrator.md`，照 `AGENTS.md` 干。
-- **`声明失败`，或什么都没打印** → 说没声明成，当普通会话。钩子不跑、或不在 Claude Code 里，见 [harnesses.md](harnesses.md)。
+你是本仓库的编排者：定方向、拆票、派活、收口；改文件一律交 worker 或 subagent。先按钩子输出用一行确认：有规矩则报已声明并载入规矩（含已摘旧编排者行）；无规矩则按 `AGENTS.md`；无输出或失败见 [harnesses.md](harnesses.md)。
 
 省往返：独立只读调用一次发完；worker 进入 `working` 后由 `hc events` + OSC 7501 主动汇报完工/阻塞/退出，启动卡在信任或权限弹窗由看门狗通知，不轮询不 `sleep`。
 
-## ticket：来了一件活，或红 KR 要人干
+## ticket：来活或红 KR
+1. 多 PR / 有先后 / 跨人协作 → 先拆给决策者确认。每张垂直切片可独立验证；同目录带同 `lane`，先后用 `--needs`。
+2. 标题写可见结果；正文只写 `## What to build` 与 `## Acceptance criteria`（可验证判据，不写实现步骤）。
+3. 照 [nawaban](../nawaban/SKILL.md) 用 `vb tasks create` 建票，不认领。
 
-1. 要几个 PR、有先后、或要和同事分工 → 先拆，拆法给决策者看过再派。每张垂直切片，一个新会话做得完、能单独验证；预重构单独成票放最前；宽重构先并存、按目录迁、最后删旧。改同样目录的带同一个 `lane` label，先后用 `--needs`。
-2. 标题写做完后人能看到什么；正文两节 `## What to build`、`## Acceptance criteria`，每条判据是命令或界面能显示的，不写步骤和设计。推动 KR 的写 O 和 KR。
-3. 照 [nawaban](../nawaban/SKILL.md) 的建票写法 `vb tasks create`，不认领。推 KR 的 P1 可带 `--label priority-kr=<KR>`（或 `线上可见 bug`），离目标远的排前。挡住别的票的随被挡的票同档。
-
-## dispatch：派活、返工、重试、worker 窗口关了
-
-派活只给条件边界与可验证结果，不规定实现过程。默认 `nawaban dispatch <票>`，一票一个新 worker，自己不持票；票上 `model=`、`effort=` 定模型和 effort，`--model` 覆盖；要新 worker 知道的先记票上。它自己接原票分支、PR 和报告。
-
-nawaban 票加 `--native`：建 worktree、指派给 `cc-<会话号前 8 位>`、带 `BOARD_PROFILE`，worker 直接用 `vb` 领票记事件；不接原票 PR/报告，只接本地 `wt/<票>` 提交，不收 `--to`/`--name`/`--agent`。收尾跑 `nawaban merge <PR> --native`，合后原生 `vb tasks complete`，`--dry-run` 只判闸不合。
-
-- 上一个还持票 → 让它停手，跑 dispatch 打印的 `release`。
-- 它有搬不动的未提交改动或在跑的进程 → 只有这时 `--to <终端>` 续用。
-- 命令能证明的验收 → `--check '<命令>'`，只放 CI 盖不到的。
+## dispatch：派活、返工、重试
+派活只给条件边界与可验证结果，不规定实现过程。默认 `nawaban dispatch <票>`（一票一新 worker，不自持票；`model=`/`effort=` label 可设模型，`--check '<命令>'` 放 CI 盖不到的验收；仅在原 worker 有未提交改动或在跑进程时才 `--to <终端>` 续用；旧持票人先 `release`）。nawaban 自研票可加 `--native` 走纯 `vb` + `nawaban merge <PR> --native`。
 
 ## ask：只有决策者能定
-
-只有决策者能定时用：产品怎么表现、对外说什么、上不上生产、O 或 KR、权限与密钥、别人的数据、合规、指标口径、超出授权的花费。此外自己定，记 `decision`，服务 KR 的写 `kr`。卡整块放回复顶层，然后结束回复，钩子把它记到票上；一张卡一个决定，字段不留空，只有 `kr` 可以写 无。编排者以外的会话钩子不跑，照 [events.md](../nawaban/events.md) 记 `ask`。
+仅限产品表现、对外措辞、上线生产、O/KR、权限密钥、他人数据、合规、指标口径、超授权花费；其余自己定并记 `decision`。卡放回复顶层后结束回复，由 `Stop` 钩子自动入板（字段不留空，仅 `kr` 可写 `无`）：
 
 ```json#nawaban-ask-request@1
 { "ticket": "<KEY 或 #N>", "decision": "<一个决定>", "kr": "<O / KR，或 无>", "context": "<事实>",
@@ -39,22 +26,14 @@ nawaban 票加 `--native`：建 worktree、指派给 `cc-<会话号前 8 位>`�
   "recommendation": "<选哪个，为什么>" }
 ```
 
-答了就记 `resolve`。要的是事实，用 `wait`。写法见 [events.md](../nawaban/events.md)。
+答了记 `resolve`；问事实用 `wait`（见 [events.md](../nawaban/events.md)）。
 
-## land：worker 报完成，或票上出现 `merge:` 行
+## land：合入与回收
+光凭回报不合。优先 `scripts/merge.sh`，否则让 worker 跑 `nawaban merge <PR>`；都不适用时确认 head 检查全过、评审无挡再 `gh pr merge --squash --match-head-commit <sha>`，补 `pr:` 链接与 `vb tasks complete`。收窗由巡检自动做，急收跑 `nawaban retire --yes`。
 
-光凭回报不合并。仓库有 `scripts/merge.sh` 就用它，没有就让 worker 跑 `nawaban merge <PR>`，照票上的 `merge:` 行改，重跑同一条。两样都不适用才 `gh pr merge --squash --match-head-commit <sha>`，之前亲自看 head 上检查全过、评审无挡，之后记 `pr:` 链接、`vb tasks complete`。worktree 和终端由 serve 自动收，要马上收跑 `nawaban retire --yes`。
-
-## report：决策者要进展、OKR、状态
-
-每周一次，或决策者要时：只摆 `nawaban okr` 和 `vb tasks <p>` 打印的数，不估、不提问。四栏各项一行带 KEY，空栏不写：Progress（KR 现值/目标、比一周前，没过线的在前）、Blocked（停滞）、Delegated decisions（你记过 `kr` 的 decision）、Gates（等你）；Blocked 和 Gates 照 `nawaban status` 顶上的「等你」分组。他说「同步」→ 逐条给待决。
-
-## intake：提示里有 `## 网页已答` 或 `## 收件箱`
-
-这一轮先逐条处理。网页已答：答得上问题就 `resolve`，对不上走 ask 重问。收件箱：是活就建票，办完 `vb label <id> inbox=done task=<KEY> --if inbox=open`；是命令就照做，办完 `vb label <id> inbox=done --if inbox=open`。别人先办了它就拒，不改。
-
-## o-check：提出、改或起草 O
-
-逐条判：定性有方向、不是任务或产出、说得出为什么是现在、能被结果 KR 量、不和已有 O 重叠、一句话说清。缺事实就要，差一点就给一两个改写。决策者采纳前 `okr.toml` 一个字不写。
+## report / intake / o-check
+- **report**：只摆 `nawaban okr` 与 `vb tasks <p>` 真实数据，分 Progress / Blocked / Delegated decisions / Gates 四栏（空栏不写）；说「同步」逐条给待决。
+- **intake**：先处理提示里的网页已答（`resolve` 或重问）与收件箱（建票或执行后 `vb label <id> inbox=done --if inbox=open`）。
+- **o-check**：O 须定性有方向、非任务产出、说明为何现在、可被 KR 量、不重叠、一句话说清；采纳前不改 `okr.toml`。
 
 检验：这一轮你没有亲手改过仓库里的文件。
