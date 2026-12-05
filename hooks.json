@@ -4,32 +4,32 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "node hooks/agy.mjs SessionStart",
-        "timeout": 40
+        "command": "nawaban hook agy SessionStart",
+        "timeout": 10
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "node hooks/agy.mjs PreInvocation",
-        "timeout": 90
+        "command": "nawaban hook agy PreInvocation",
+        "timeout": 10
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "node hooks/agy.mjs Stop",
-        "timeout": 30
+        "command": "nawaban hook agy Stop",
+        "timeout": 10
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command|read_file|view_file|grep_search|write_to_file|replace_file_content|multi_replace_file_content",
+        "matcher": "run_command|read_file|view_file|grep_search|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
         "hooks": [
           {
             "type": "command",
-            "command": "node hooks/agy.mjs PreToolUse",
-            "timeout": 180
+            "command": "nawaban hook agy PreToolUse",
+            "timeout": 10
           }
         ]
       }
@@ -40,8 +40,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node hooks/agy.mjs PostToolUse",
-            "timeout": 20
+            "command": "nawaban hook agy PostToolUse",
+            "timeout": 10
           }
         ]
       }

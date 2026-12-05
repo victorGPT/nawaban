@@ -6,8 +6,9 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { ACCOUNT_DECLARED_IN, ghEnvOf, githubAccountOf, githubTokenOf, whyThisGhWriteMustNotRun } from '../src/github-account.ts'
 
+import { openLocalBoard } from '../src/daemon-store.ts'
+import { handleHook } from '../src/hook-engine.ts'
 const sh = promisify(execFile)
-const HOOK = new URL('../../hooks/gh-account-guard.sh', import.meta.url).pathname
 const GH_LOGGED_IN_AS_BOTH_WITH_WUXIANZHONG_ACTIVE = `#!/bin/sh
 case "$*" in
   "auth token --user victorGPT") echo tok-victor ;;
@@ -174,19 +175,26 @@ test('a gh issue edit of the title or body in a repository switched to the board
 
 test('the PreToolUse hook as Claude Code runs it refuses a wrong-account gh write with exit 2 and lets reads through', async () => {
   const repo = await repoDeclaring('nawaban', 'github-account: victorGPT\n')
-  const hook = (command: string) =>
-    new Promise<{ code: number; err: string }>((done) => {
-      const child = execFile('sh', [HOOK], { env: { ...process.env, NAWABAN_BOARD_DIR: boardDir } }, (error, _out, err) => done({ code: error ? Number(error.code) : 0, err }))
-      child.stdin!.end(JSON.stringify({ cwd: repo, tool_name: 'Bash', tool_input: { command } }))
-    })
-  const refused = await hook('gh pr create --fill')
-  expect(refused.code).toBe(2)
-  expect(refused.err).toContain('GH_TOKEN=$(gh auth token --user victorGPT) gh pr create --fill')
-  expect((await hook('GH_TOKEN=$(gh auth token --user victorGPT) gh pr create --fill')).code).toBe(0)
-  expect((await hook('ls high')).code).toBe(0)
-  expect((await hook('true\ngh pr create --fill')).code).toBe(2)
-  await writeFile(join(boardDir, 'repos.json'), '{not json')
-  const unreadableRepos = await hook('GH_TOKEN=$(gh auth token --user victorGPT) gh issue comment 1 -R acme/x -b y')
-  expect(unreadableRepos.code).toBe(2)
-  expect(unreadableRepos.err).toContain('repos.json')
+  const handle = openLocalBoard({ dir: boardDir, memory: true })
+  try {
+    const hook = async (command: string) => {
+      const v = await handleHook(handle, 'claude', 'PreToolUse', JSON.stringify({ cwd: repo, tool_name: 'Bash', tool_input: { command } }), {
+        cwd: repo,
+        env: { ...process.env, NAWABAN_BOARD_DIR: boardDir },
+      })
+      return { code: v.exitCode, err: v.stderr ?? '' }
+    }
+    const refused = await hook('gh pr create --fill')
+    expect(refused.code).toBe(2)
+    expect(refused.err).toContain('GH_TOKEN=$(gh auth token --user victorGPT) gh pr create --fill')
+    expect((await hook('GH_TOKEN=$(gh auth token --user victorGPT) gh pr create --fill')).code).toBe(0)
+    expect((await hook('ls high')).code).toBe(0)
+    expect((await hook('true\ngh pr create --fill')).code).toBe(2)
+    await writeFile(join(boardDir, 'repos.json'), '{not json')
+    const unreadableRepos = await hook('GH_TOKEN=$(gh auth token --user victorGPT) gh issue comment 1 -R acme/x -b y')
+    expect(unreadableRepos.code).toBe(2)
+    expect(unreadableRepos.err).toContain('repos.json')
+  } finally {
+    await handle.close()
+  }
 })

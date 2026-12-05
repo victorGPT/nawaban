@@ -1,7 +1,12 @@
+import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { board, type MessageView } from '@vercel/board'
 import { mainCheckoutRealPathOf, stdoutOrNullOnFailure } from './host.ts'
 import { sessionProfile } from './tasks.ts'
+
+const execFileAsync = promisify(execFile)
+const HC_PROBE_TIMEOUT_MS = 3_000
 
 const PROFILE_PREFIX_OF_AGENT = { claude: 'cc', codex: 'cx', agy: 'agy' } as const
 export const SITTING_AT_THE_PROMPT = ['done', 'idle']
@@ -27,6 +32,24 @@ async function hcJson<T>(args: string[]): Promise<T | null> {
     return out === null ? null : (JSON.parse(out) as T)
   } catch {
     return null
+  }
+}
+
+export async function hcTerminalJson(target: string, env: Record<string, string | undefined>): Promise<Terminal | null> {
+  try {
+    const res = await execFileAsync('hc', ['get', target, '--json'], { env: env as NodeJS.ProcessEnv, timeout: HC_PROBE_TIMEOUT_MS })
+    return JSON.parse(res.stdout.trim()) as Terminal
+  } catch {
+    return null
+  }
+}
+
+export async function hcListTerminals(env: Record<string, string | undefined>): Promise<Terminal[]> {
+  try {
+    const res = await execFileAsync('hc', ['ls', '--json'], { env: env as NodeJS.ProcessEnv, timeout: HC_PROBE_TIMEOUT_MS })
+    return (JSON.parse(res.stdout.trim()) as { terminals?: Terminal[] }).terminals ?? []
+  } catch {
+    return []
   }
 }
 
