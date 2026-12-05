@@ -201,7 +201,7 @@ function row(m: MessageView, h: History, byId: Map<string, MessageView>, githubR
     live: session ? liveOfLabels(m.labels) : null,
     ruling: ruling ? { at: ruling.at, verdict: String(data(ruling.message, 'nawaban-decision')!.verdict) } : null,
     progress: progress(latestNote),
-    progress_predates_pickup: !!latestNote && (latestNote.order ?? Infinity) < Math.max(h.claimedAtOrder, dispatch?.order ?? 0),
+    progress_predates_pickup: !!latestNote && (latestNote.order ?? 0) < Math.max(h.claimedAtOrder, dispatch?.order ?? 0),
     thread: m.id,
     dispatched: dispatch ? { terminal: String(data(dispatch.message, 'nawaban-dispatch')!.terminal), at: dispatch.message.createdAt } : null,
     blocked_by: open.map((id) => (byId.get(id) ? key(byId.get(id)!) : `#${id}`)).sort(),
