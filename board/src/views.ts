@@ -196,6 +196,7 @@ function row(m: MessageView, h: History, byId: Map<string, MessageView>, githubR
   return {
     ...out,
     live: session ? liveOfLabels(m.labels) : null,
+    held_since: claim ? Math.floor(h.holds.at(-1)?.from ?? 0) : null,
     ruling: ruling ? { at: ruling.at, verdict: String(data(ruling.message, 'nawaban-decision')!.verdict) } : null,
     progress: progress(notes.findLast((r) => !/^\s*(?:(?:coord|impact|lane):|派发 brief：|巡检：|停滞：)/.test(r.message.text))),
     thread: m.id,

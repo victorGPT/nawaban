@@ -14,7 +14,9 @@ export type Row = {
   live?: Live | null
   waiting?: string | null
   pending?: { brief: string } | null
-  progress?: { body: string } | null
+  progress?: { body: string; at: number } | null
+  held_since?: number | null
+  dispatched?: { at: string } | null
   unclaimed_dispatch?: { terminal: string } | null
 }
 export type Stall = { why: '没心跳' | '卡在确认弹窗'; minutes: number }
@@ -41,6 +43,11 @@ export const blockedReportWithItsReason = (line: string) => {
   return reason ? `受阻（${reason}）${line.trim().replace(REPORT_OF_A_BLOCK, '')}` : null
 }
 
+export const saidBeforeTheTicketWasTakenOnAgain = (row: Pick<Row, 'progress' | 'held_since' | 'dispatched'>) =>
+  !!row.progress && Math.max(row.held_since ?? 0, row.dispatched ? Date.parse(row.dispatched.at) / 1000 : 0) > row.progress.at
+
+const blockedReasonStillStanding = (row: Row) => (row.progress && !saidBeforeTheTicketWasTakenOnAgain(row) ? blockedReasonOf(row.progress.body) : null)
+
 const minutesSince = (ms: number, now: number) => Math.floor((now - ms) / MINUTE_MS)
 
 export function stallOf(row: Pick<Row, 'live' | 'active_at'>, window: Window, now: number): Stall | null {
@@ -60,7 +67,7 @@ export function needsYouOf(row: Row, window: Window | null | undefined, now: num
   const watched = watchedTerminalOf(row)
   const held = row.session ? watched : null
   if (watched && window?.status?.state === AT_A_DIALOG) return { group: '等你点确认', line: `${watched} ${window.status.msg || '等确认'} ${minutesSince(window.status_ms ?? now, now)} 分钟` }
-  const reason = row.progress ? blockedReasonOf(row.progress.body) : null
+  const reason = blockedReasonStillStanding(row)
   if (reason) return { group: GROUP_OF_REASON[reason], line: row.progress!.body }
   if (held && window === null) return { group: '停滞的 worker', line: `${held} 终端已死` }
   const stall = held && window ? stallOf(row, window, now) : null

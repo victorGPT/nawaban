@@ -10,23 +10,12 @@ import { retiringByItselfIsOff } from './owed.ts'
 import { short } from './orchestrator.ts'
 import { boardData, tasksOf } from './views.ts'
 import { mainCheckoutRealPathOf } from './host.ts'
-import { AT_A_DIALOG, stallOf, type Stall } from './needs-you.ts'
-import type { Live } from './progress.ts'
+import { AT_A_DIALOG, saidBeforeTheTicketWasTakenOnAgain, stallOf, type Row as NeedsYouRow, type Stall } from './needs-you.ts'
 
 const exec = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
 type Team = ReturnType<typeof board>
-type Row = {
-  id: string
-  status: string
-  session: string | null
-  terminal: string | null
-  active_at: number
-  live?: Live | null
-  waiting?: string | null
-  progress?: { body: string } | null
-  unclaimed_dispatch?: { terminal: string; at: number } | null
-}
+type Row = NeedsYouRow & { status: string; unclaimed_dispatch?: { terminal: string; at: number } | null }
 type Kind = '卡住' | '没领' | '掉线' | Stall['why']
 const STALLS_GO_ON_THE_TICKET: Kind[] = ['没心跳', '卡在确认弹窗']
 type Finding = { project: string; task: string; terminal: string; kind: Kind; minutes: number; last: string }
@@ -67,7 +56,7 @@ async function findingOf(project: string, row: Row, live: Set<string>, holding: 
   if (!seen) return { unread: problemKey({ project, task: row.id, terminal: row.terminal }) }
   const word = seen.status?.state ?? ''
   const minutes = seen.status_ms ? Math.floor((now - seen.status_ms) / MINUTE_MS) : 0
-  const saidBlocked = SAID_BLOCKED_ON_THE_TICKET.test(row.progress?.body ?? '')
+  const saidBlocked = SAID_BLOCKED_ON_THE_TICKET.test(row.progress?.body ?? '') && !saidBeforeTheTicketWasTakenOnAgain(row)
   if (!SITTING_AT_THE_PROMPT.includes(word)) {
     const stall = saidBlocked || row.waiting ? null : stallOf(row, seen, now)
     return stall ? at(row.terminal, stall.why, stall.minutes) : null

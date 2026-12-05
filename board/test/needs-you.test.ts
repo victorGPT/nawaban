@@ -50,6 +50,17 @@ it('groups what waits on a person by why, one line per ticket, and leaves out ti
   )
 })
 
+it('drops a blocked report once a later claim or dispatch has taken the ticket on', () => {
+  const report = { progress: { body: '受阻（动手），详情在票上', at: secondsAgo(40) } }
+  const busy = { status: { state: 'working' }, status_ms: NOW - 10 * MINUTE }
+  const rows = [
+    held('RECLAIMED-1', 't6', { ...report, held_since: secondsAgo(10), live: { milestone: 'edited', at: secondsAgo(2) } }),
+    row('REDISPATCHED-1', { ...report, dispatched: { terminal: 't7', at: new Date(NOW - 5 * MINUTE).toISOString() } }),
+    held('STILL-1', 't8', { ...report, held_since: secondsAgo(60), live: { milestone: 'edited', at: secondsAgo(2) } }),
+  ]
+  expect(needsYouText(rows, () => busy as never, NOW)).toBe(['等你 1 件', '等你动手', '  STILL-1  受阻（动手），详情在票上'].join('\n'))
+})
+
 it('says nothing waits when nothing does, and skips what hc could not read', () => {
   expect(needsYouText([held('UNREAD-1', 't9', { active_at: secondsAgo(60) }), row('OPEN-1')], () => undefined, NOW)).toBe('等你 0 件')
 })
