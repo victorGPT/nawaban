@@ -68,7 +68,7 @@ const ok = async (session: string, terminal: string, ...argv: string[]) => {
 const read = (...argv: string[]) => ok(ORCHESTRATOR_WINDOW_IN_T1, '', 'json', ...argv)
 
 const OLD_BOARD_DATA_ROW_KEYS = ['id', 'title', 'status', 'project', 'parent', 'session', 'created_at', 'active_at', 'open_blockers', 'terminal', 'leader', 'claimed_at']
-const OPEN_ROW_KEYS_PLUS_PENDING = [...OLD_BOARD_DATA_ROW_KEYS, 'progress', 'live', 'ruling', 'blocked_by', 'waiting', 'unclaimed_dispatch', 'decision', 'pending', 'priority', 'priority_kr', 'thread', 'dispatched', 'held_since'].sort()
+const OPEN_ROW_KEYS_PLUS_PENDING = [...OLD_BOARD_DATA_ROW_KEYS, 'progress', 'live', 'ruling', 'blocked_by', 'waiting', 'unclaimed_dispatch', 'decision', 'pending', 'priority', 'priority_kr', 'thread', 'dispatched', 'progress_predates_pickup'].sort()
 const DONE_ROW_KEYS = [...OLD_BOARD_DATA_ROW_KEYS, 'done_at', 'priority', 'priority_kr'].sort()
 
 it('prints the board in the shape the panel reads, and the panel draws the 等你 card and the orchestrator group from it', async () => {

@@ -1,4 +1,8 @@
 import { expect, it } from 'vitest'
+import { block, board } from '@vercel/board'
+import { local } from '@vercel/board/backend-local'
+import { registerSchemas } from '../src/schemas.ts'
+import { boardData } from '../src/views.ts'
 import { blockedReasonOf, needsYouText } from '../src/needs-you.ts'
 
 const MINUTE = 60_000
@@ -55,15 +59,24 @@ it('groups what waits on a person by why, one line per ticket, and leaves out ti
   )
 })
 
-it('drops a blocked report once a later claim or dispatch has taken the ticket on', () => {
-  const report = { progress: { body: '受阻（动手），详情在票上', at: secondsAgo(40) } }
-  const busy = { status: { state: 'working' }, status_ms: NOW - 10 * MINUTE }
-  const rows = [
-    held('RECLAIMED-1', 't6', { ...report, held_since: secondsAgo(10), live: { milestone: 'edited', at: secondsAgo(2) } }),
-    row('REDISPATCHED-1', { ...report, dispatched: { terminal: 't7', at: new Date(NOW - 5 * MINUTE).toISOString() } }),
-    held('STILL-1', 't8', { ...report, held_since: secondsAgo(60), live: { milestone: 'edited', at: secondsAgo(2) } }),
-  ]
-  expect(needsYouText(rows, () => busy as never, NOW)).toBe(['等你 1 件', '等你动手', '  STILL-1  受阻（动手），详情在票上'].join('\n'))
+it('drops a blocked report once the ticket is claimed or dispatched after it, by the order the board took them in, and keeps one said after', async () => {
+  const team = board({ backend: local({ memory: true }) })
+  await registerSchemas(team)
+  const reportedThen = async (key: string, after: (id: string) => Promise<unknown>) => {
+    const { task } = await team.as(null).tasks.create('p', { id: key, text: key, labels: { key } })
+    const first = await team.as('cc-aaaa1111').tasks.claim(task.id, { lease: 3600 })
+    await team.as('cc-aaaa1111').reply(task.id, '受阻（动手），详情在票上')
+    await first.release()
+    await after(task.id)
+  }
+  await reportedThen('RECLAIMED-1', async (id) => (await team.as('cc-bbbb2222').tasks.claim(id, { lease: 3600 })).release())
+  await reportedThen('REDISPATCHED-1', (id) => team.reply(id, block('nawaban-dispatch@2', { worker: 'w', terminal: 't7', accept: 'a' })))
+  await reportedThen('SAID-AFTER-1', async (id) => {
+    await team.reply(id, block('nawaban-dispatch@2', { worker: 'w', terminal: 't8', accept: 'a' }))
+    await team.as('cc-cccc3333').reply(id, '受阻（决定），要不要上生产')
+  })
+  const rows = ((await boardData(team, 'p')).columns as { key: string; tasks: never[] }[]).flatMap((c) => c.tasks)
+  expect(needsYouText(rows, () => undefined, Date.now())).toBe(['等你 1 件', '等你决定', '  SAID-AFTER-1  受阻（决定），要不要上生产'].join('\n'))
 })
 
 it('says nothing waits when nothing does, and skips what hc could not read', () => {

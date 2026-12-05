@@ -15,8 +15,7 @@ export type Row = {
   waiting?: string | null
   pending?: { brief: string } | null
   progress?: { body: string; at: number } | null
-  held_since?: number | null
-  dispatched?: { at: string } | null
+  progress_predates_pickup?: boolean
   unclaimed_dispatch?: { terminal: string } | null
 }
 export type Stall = { why: '没心跳' | '卡在确认弹窗'; minutes: number }
@@ -44,10 +43,7 @@ export const blockedReportWithItsReason = (line: string) => {
   return reason ? `受阻（${reason}）${line.trim().replace(REPORT_OF_A_BLOCK, '')}` : null
 }
 
-export const saidBeforeTheTicketWasTakenOnAgain = (row: Pick<Row, 'progress' | 'held_since' | 'dispatched'>) =>
-  !!row.progress && Math.max(row.held_since ?? 0, row.dispatched ? Date.parse(row.dispatched.at) / 1000 : 0) > row.progress.at
-
-const blockedReasonStillStanding = (row: Row) => (row.progress && !saidBeforeTheTicketWasTakenOnAgain(row) ? blockedReasonOf(row.progress.body) : null)
+const blockedReasonStillStanding = (row: Row) => (row.progress && !row.progress_predates_pickup ? blockedReasonOf(row.progress.body) : null)
 
 const minutesSince = (ms: number, now: number) => Math.floor((now - ms) / MINUTE_MS)
 

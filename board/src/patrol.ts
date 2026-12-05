@@ -10,7 +10,7 @@ import { retiringByItselfIsOff } from './owed.ts'
 import { short } from './orchestrator.ts'
 import { boardData, tasksOf } from './views.ts'
 import { mainCheckoutRealPathOf } from './host.ts'
-import { AT_A_DIALOG, saidBeforeTheTicketWasTakenOnAgain, stallOf, STUCK_AFTER_IDLE_MINUTES, type Row as NeedsYouRow, type Stall } from './needs-you.ts'
+import { AT_A_DIALOG, stallOf, STUCK_AFTER_IDLE_MINUTES, type Row as NeedsYouRow, type Stall } from './needs-you.ts'
 
 const exec = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
@@ -55,7 +55,7 @@ async function findingOf(project: string, row: Row, live: Set<string>, holding: 
   if (!seen) return { unread: problemKey({ project, task: row.id, terminal: row.terminal }) }
   const word = seen.status?.state ?? ''
   const minutes = seen.status_ms ? Math.floor((now - seen.status_ms) / MINUTE_MS) : 0
-  const saidBlocked = SAID_BLOCKED_ON_THE_TICKET.test(row.progress?.body ?? '') && !saidBeforeTheTicketWasTakenOnAgain(row)
+  const saidBlocked = SAID_BLOCKED_ON_THE_TICKET.test(row.progress?.body ?? '') && !row.progress_predates_pickup
   if (!SITTING_AT_THE_PROMPT.includes(word)) {
     const stall = saidBlocked || row.waiting ? null : stallOf(row, seen, now)
     return stall ? at(row.terminal, stall.why, stall.minutes) : null

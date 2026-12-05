@@ -53,9 +53,9 @@ export async function tasksOf(team: Team, channel?: string, state: 'all' | 'bloc
   }
 }
 
-type Reply = { message: MessageView; at: number; by: string }
-type History = { replies: Reply[]; holds: Hold[]; done: number | null; active: number }
-type Feed = { since: string; cursor: string; histories: Map<string, History>; seen: Set<string>; replyOf: Map<string, { h: History; reply: Reply }>; reading: Promise<void> }
+type Reply = { message: MessageView; at: number; by: string; order?: number }
+type History = { replies: Reply[]; holds: Hold[]; done: number | null; active: number; claimedAtOrder: number }
+type Feed = { taken: number; since: string; cursor: string; histories: Map<string, History>; seen: Set<string>; replyOf: Map<string, { h: History; reply: Reply }>; reading: Promise<void> }
 
 const EVERY_CHANNEL = ''
 const feedsOf = new WeakMap<Team, Map<string, Feed>>()
@@ -65,7 +65,7 @@ function feedReachingBackTo(team: Team, channel: string, since: string): Feed {
   feedsOf.set(team, feeds)
   const kept = feeds.get(channel)
   if (kept && Number(kept.since) <= Number(since)) return kept
-  const feed: Feed = { since, cursor: since, histories: new Map(), seen: new Set(), replyOf: new Map(), reading: Promise.resolve() }
+  const feed: Feed = { taken: 0, since, cursor: since, histories: new Map(), seen: new Set(), replyOf: new Map(), reading: Promise.resolve() }
   feeds.set(channel, feed)
   return feed
 }
@@ -83,17 +83,19 @@ function takeIn(feed: Feed, e: BoardEventView) {
   const m = e.message
   const thread = e.type === 'message.posted' ? m?.re : p.id
   if (!thread) return
-  const h = feed.histories.get(thread) ?? { replies: [], holds: [], done: null, active: 0 }
+  const h = feed.histories.get(thread) ?? { replies: [], holds: [], done: null, active: 0, claimedAtOrder: 0 }
+  const order = ++feed.taken
   feed.histories.set(thread, h)
   if (!movesOnlyTheLiveProgress(e) && !writtenByThePatrol(e)) h.active = Math.max(h.active, at)
   if (e.type === 'message.posted' && m && !m.deleted && !feed.seen.has(m.id)) {
     feed.seen.add(m.id)
-    const reply = { message: m, at, by: windowProfileElseName(p.by?.actor ?? '') }
+    const reply = { message: m, at, by: windowProfileElseName(p.by?.actor ?? ''), order }
     h.replies.push(reply)
     feed.replyOf.set(m.id, { h, reply })
   }
   const held = h.holds.at(-1)
   if (EVENTS_THAT_END_A_CLAIM.has(e.type) && held?.to === null) held.to = Date.parse(e.createdAt) / 1000
+  if (e.type === 'task.claimed') h.claimedAtOrder = order
   if (e.type === 'task.claimed') h.holds.push({ by: windowProfileElseName(p.by!.actor), from: Date.parse(e.createdAt) / 1000, to: null })
   if (e.type === 'task.completed') h.done = at
 }
@@ -118,7 +120,7 @@ async function historiesFromTheFeedSinceTheOldestTask(team: Team, tasks: Message
   await feed.reading
   return new Map<string, History>(
     tasks.map((t) => {
-      const h = feed.histories.get(t.id) ?? { replies: [], holds: [], done: null, active: 0 }
+      const h = feed.histories.get(t.id) ?? { replies: [], holds: [], done: null, active: 0, claimedAtOrder: 0 }
       return [t.id, { ...h, replies: [...h.replies], holds: h.holds.map((hold) => ({ ...hold })), active: Math.max(h.active, secs(t.createdAt)) }]
     }),
   )
@@ -165,7 +167,7 @@ function row(m: MessageView, h: History, byId: Map<string, MessageView>, githubR
   const holderElseTheWindowThatAskedSinceAHoldEndsTheClaim = claim ? windowProfileElseName(claim.actor) : ask ? lastClaimer : null
   const session = holderElseTheWindowThatAskedSinceAHoldEndsTheClaim
   const done = t.state === 'completed'
-  const inTheIssueThreadSinceReopened = m.labels['issue-root'] ? githubReplies.filter((r) => !r.deleted && r.createdAt >= m.createdAt).map((message) => ({ message, at: secs(message.createdAt), by: '' })) : []
+  const inTheIssueThreadSinceReopened = m.labels['issue-root'] ? githubReplies.filter((r) => !r.deleted && r.createdAt >= m.createdAt).map((message): Reply => ({ message, at: secs(message.createdAt), by: '' })) : []
   const notes = [...h.replies, ...inTheIssueThreadSinceReopened].filter(isNote).sort(asGithubOrdersThemElseWhenWritten)
   const latest = (name: string) => h.replies.findLast((r) => data(r.message, name))
   const dispatch = latest('nawaban-dispatch')
@@ -193,12 +195,13 @@ function row(m: MessageView, h: History, byId: Map<string, MessageView>, githubR
     claimed_at: h.holds[0] ? Math.floor(h.holds[0].from) : null,
   }
   if (done) return { ...out, done_at: h.done }
+  const latestNote = notes.findLast((r) => !/^\s*(?:(?:coord|impact|lane):|派发 brief：|巡检：|停滞：)/.test(r.message.text))
   return {
     ...out,
     live: session ? liveOfLabels(m.labels) : null,
-    held_since: claim ? Math.floor(h.holds.at(-1)?.from ?? 0) : null,
     ruling: ruling ? { at: ruling.at, verdict: String(data(ruling.message, 'nawaban-decision')!.verdict) } : null,
-    progress: progress(notes.findLast((r) => !/^\s*(?:(?:coord|impact|lane):|派发 brief：|巡检：|停滞：)/.test(r.message.text))),
+    progress: progress(latestNote),
+    progress_predates_pickup: !!latestNote && (latestNote.order ?? Infinity) < Math.max(h.claimedAtOrder, dispatch?.order ?? 0),
     thread: m.id,
     dispatched: dispatch ? { terminal: String(data(dispatch.message, 'nawaban-dispatch')!.terminal), at: dispatch.message.createdAt } : null,
     blocked_by: open.map((id) => (byId.get(id) ? key(byId.get(id)!) : `#${id}`)).sort(),
