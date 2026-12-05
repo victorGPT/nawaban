@@ -19,6 +19,7 @@ it('groups what waits on a person by why, one line per ticket, and leaves out ti
     row('SAID-2', { progress: { body: '受阻（其他），等上游修 bug', at: secondsAgo(40) } }),
     row('SAID-3', { progress: { body: '受阻（确认），登录弹窗', at: secondsAgo(40) } }),
     held('PROMPT-1', 't9', { active_at: secondsAgo(16) }),
+    held('PROMPT-2', 't10', { active_at: secondsAgo(25) }),
     row('QUEUED-1', { unclaimed_dispatch: { terminal: 't1', at: secondsAgo(3) } }),
     row('TRUST-1', { unclaimed_dispatch: { terminal: 't5', at: secondsAgo(3) } }),
     row('IDLE-1', { progress: { body: '已完成：一半', at: secondsAgo(40) } }),
@@ -30,6 +31,7 @@ it('groups what waits on a person by why, one line per ticket, and leaves out ti
     t4: { status: { state: 'working' }, status_ms: NOW - 40 * MINUTE },
     t5: { status: { state: 'blocked', msg: 'Trust this folder?' }, status_ms: NOW - 2 * MINUTE },
     t9: { status: { state: 'done' }, status_ms: NOW - 16 * MINUTE },
+    t10: { status: { state: 'idle' }, status_ms: NOW - 1 * MINUTE },
   }
   expect(needsYouText(rows, (t) => windows[t] as never, NOW)).toBe(
     [

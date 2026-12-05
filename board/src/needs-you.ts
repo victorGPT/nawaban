@@ -71,8 +71,10 @@ export function needsYouOf(row: Row, window: Window | null | undefined, now: num
   const reason = blockedReasonStillStanding(row)
   if (reason) return { group: GROUP_OF_REASON[reason], line: row.progress!.body }
   if (held && window === null) return { group: '停滞的 worker', line: `${held} 终端已死` }
-  const idle = held && window && SITTING_AT_THE_PROMPT.includes(window.status?.state ?? '') ? minutesSince(window.status_ms ?? now, now) : 0
-  if (idle >= STUCK_AFTER_IDLE_MINUTES) return { group: '停滞的 worker', line: `${held} 卡住 ${idle} 分钟` }
+  if (held && window && SITTING_AT_THE_PROMPT.includes(window.status?.state ?? '')) {
+    const idle = minutesSince(window.status_ms ?? now, now)
+    return idle >= STUCK_AFTER_IDLE_MINUTES ? { group: '停滞的 worker', line: `${held} 卡住 ${idle} 分钟` } : null
+  }
   const stall = held && window ? stallOf(row, window, now) : null
   return stall ? { group: '停滞的 worker', line: `${held} ${stall.why} ${stall.minutes} 分钟` } : null
 }
