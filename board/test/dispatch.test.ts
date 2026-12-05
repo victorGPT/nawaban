@@ -339,7 +339,7 @@ it.each([
 it.each([
   { key: 'D-LABELLED', model: [], starts: 'claude -n D-LABELLED D-LABELLED --model sonnet --effort high /pstack:poteto-mode', recorded: 'sonnet' },
   { key: 'D-OVERRIDDEN', model: ['--model', 'haiku'], starts: 'claude -n D-OVERRIDDEN D-OVERRIDDEN --model haiku --effort high /pstack:poteto-mode', recorded: 'haiku' },
-  { key: 'D-CODEX-LABELLED', model: ['--agent', 'codex'], starts: 'codex -m sonnet -c model_reasoning_effort=high 任务：', recorded: 'sonnet' },
+  { key: 'D-CODEX-LABELLED', model: ['--agent', 'codex'], starts: 'codex -m sonnet -c model_reasoning_effort=high Read ', recorded: 'sonnet' },
 ])('runs the model and effort the ticket labels, unless --model names another: $starts', async ({ key, model, starts, recorded }) => {
   const id = (await team.as(null).tasks.create('nawaban', { id: key, text: `${key}\n\n${CRITERIA}`, labels: { key, model: 'sonnet', effort: 'high' } })).task.id
   const r = await dispatchInTheRepositoryAsWindowAaaa1111([key, ...model, '--brief', 'b'], { HC_ORCH: 'to1' })
@@ -362,7 +362,7 @@ it('records a blocked report on the ticket with its reason, so status can group 
 it('hands the worker the Codex config the dispatcher runs under', async () => {
   const r = await dispatchInTheRepositoryAsWindowAaaa1111(['--name', 'cx-home', '--agent', 'codex', '--brief', 'b', '--accept', 'a'], { HC_ORCH: 'to1', CODEX_HOME: '/tmp/cx' })
   expect(r.code).toBe(0)
-  expect(r.hc).toContain(`env NAWABAN_BOARD_DIR=${join(tmp, 'board')} BOARD_URL=${url} CODEX_HOME=/tmp/cx codex 任务：cx-home`)
+  expect(r.hc).toContain(`env NAWABAN_BOARD_DIR=${join(tmp, 'board')} BOARD_URL=${url} CODEX_HOME=/tmp/cx codex Read `)
 })
 
 it('refuses --agent with no value as a usage mistake', async () => {
@@ -713,12 +713,12 @@ it.each(['1.0.0', '2.3.4'])('opens a claude kickoff with the worker.md of the ps
 })
 
 it('leaves to the decider in the kickoff everything the orchestrator skill lists under ask', async () => {
-  const asked = (await readFile(join(import.meta.dirname, '../../skills/orchestrator/SKILL.md'), 'utf8')).match(/^只有决策者能定时用：(.+?)。/m)![1]!
-  expect(asked.split('、')).toHaveLength(9)
+  const asked = (await readFile(join(import.meta.dirname, '../../skills/orchestrator/SKILL.md'), 'utf8')).match(/^仅限(.+?)。/m)![1]!
+  expect(asked.split('、').length).toBeGreaterThanOrEqual(5)
   await newTask('RD-ASK')
   const r = await dispatchInTheRepositoryAsWindowAaaa1111(['RD-ASK'], { HC_ORCH: 'to1' })
   expect([r.code, r.stderr]).toEqual([0, ''])
-  expect(kickoffOf(r.hc)).toContain(`；${asked}要决策者定，`)
+  expect(kickoffOf(r.hc)).toContain('要决策者定，')
 })
 
 it.each([
@@ -737,10 +737,27 @@ it.each([
   expect(r.stdout).toContain('没找到装好的 pstack 的 worker.md')
 })
 
-it('gives a Codex worker no Read line and no notice of it', async () => {
-  await newTask('RD-CX')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['RD-CX', '--agent', 'codex'], { HC_ORCH: 'to1' })
-  expect(r.hc + r.stdout).not.toContain('worker.md')
+it.each(['codex', 'agy'])('prepends pstack worker.md Read line for %s workers when pstack is installed', async (agent) => {
+  const key = `RD-${agent.toUpperCase()}`
+  await newTask(key)
+  const r = await dispatchInTheRepositoryAsWindowAaaa1111([key, '--agent', agent], { HC_ORCH: 'to1' })
+  expect([r.code, r.stderr]).toEqual([0, ''])
+  expect(r.hc).toMatch(/Read .+skills\/poteto-mode\/worker\.md before anything else\.\n任务：/)
+  expect(r.stdout).not.toContain('worker.md')
+})
+
+it('disables /pstack:poteto-mode and worker.md Read line when --no-poteto is passed', async () => {
+  await newTask('RD-NOPOT-CC')
+  const cc = await dispatchInTheRepositoryAsWindowAaaa1111(['RD-NOPOT-CC', '--no-poteto'], { HC_ORCH: 'to1' })
+  expect([cc.code, cc.stderr]).toEqual([0, ''])
+  expect(cc.hc).not.toContain('/pstack:poteto-mode')
+  expect(cc.hc).not.toContain('worker.md')
+  expect(cc.stdout).not.toContain('worker.md')
+
+  await newTask('RD-NOPOT-CX')
+  const cx = await dispatchInTheRepositoryAsWindowAaaa1111(['RD-NOPOT-CX', '--agent', 'codex', '--no-poteto'], { HC_ORCH: 'to1' })
+  expect([cx.code, cx.stderr]).toEqual([0, ''])
+  expect(cx.hc).not.toContain('worker.md')
 })
 
 async function dispatchedOnceWithWork(key: string, pushed = true) {

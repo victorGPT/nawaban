@@ -1,0 +1,18 @@
+{
+  "name": "nawaban",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "bun ./scripts/lint.ts",
+    "build:core": "bun build ./board/src/daemon-entry.ts --compile --outfile ./dist/nawaban-core",
+    "build:go": "go build -ldflags='-s -w' -o ./dist/nawaban ./cmd/nawaban",
+    "build": "bun run build:core && bun run build:go",
+    "test:go": "go test ./...",
+    "test:herdr": "node --test herdr/mods/nawaban-board/*.test.js",
+    "test:board": "pnpm --dir board test",
+    "test:daemon": "bun test tests/daemon.test.ts",
+    "bench": "bun ./scripts/bench.ts",
+    "check": "bun run lint && pnpm --dir board typecheck && bun run test:go && bun run test:herdr && bun run test:daemon"
+  }
+}

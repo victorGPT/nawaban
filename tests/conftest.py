@@ -29,7 +29,6 @@ def _isolate(patch, home):
     patch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
 
 
-# Module constants may resolve Path.home() during collection, before fixtures run.
 _isolate(_bootstrap, Path(_home.name))
 
 

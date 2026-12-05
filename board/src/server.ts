@@ -448,6 +448,17 @@ export async function serve(dir = DIR, port = PORT) {
   }
   patrolForever(team, dir, url, (line) => console.error(line))
   await tellTheCliAServeAnswersHere(dir)
+  if (typeof Bun !== 'undefined') {
+    const [{ BoardReadCache }, { attachUnixRpcServer }] = await Promise.all([import('./daemon-store.ts'), import('./daemon.ts')])
+    const sharedCache = new BoardReadCache()
+    void (async () => {
+      for await (const _ of team.events({})) sharedCache.invalidate()
+    })().catch(() => {})
+    await attachUnixRpcServer(
+      { board: team, dir, remote: false, cache: sharedCache, close: async () => {} },
+      { dir, idleMs: 0, closeHandleOnStop: false },
+    ).catch((error) => console.error('unix rpc server skipped:', error))
+  }
   const server = await listen(site(team, { dir, boardToken: await token(dir), port, tailnet, pullStateOf: pullStateFromGitHub }), port)
   const tailnetPage = tailnet ? ` and https://${tailnet}/ through tailscale serve` : ''
   console.log(`serving the board at ${url} and its page at http://127.0.0.1:${port}/${tailnetPage}, its log in ${dir.replace(homedir(), '~')}`)

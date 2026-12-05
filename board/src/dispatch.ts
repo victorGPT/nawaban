@@ -29,9 +29,9 @@ const CLAUDE_MODEL_WHEN_NONE_IS_NAMED = 'opus'
 const ENV_LEAVING_THE_INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES = { claude: ['CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false'], codex: [], agy: [] }
 const WORKER_TITLE_TASK_CHARS = 24
 const CONVENTIONAL_PREFIX = /^\s*[a-z]+(?:\(([^)]*)\))?!?:\s*/i
-type Runs = { model: string | undefined; effort: string | undefined }
+type Runs = { model: string | undefined; effort: string | undefined; poteto?: boolean }
 const WORKER_ARGV = {
-  claude: ({ model, effort }: Runs, brief: string, title?: string) => ['claude', ...(title ? ['-n', title] : []), '--model', model ?? CLAUDE_MODEL_WHEN_NONE_IS_NAMED, ...(effort ? ['--effort', effort] : []), `/pstack:poteto-mode ${brief}`],
+  claude: ({ model, effort, poteto = true }: Runs, brief: string, title?: string) => ['claude', ...(title ? ['-n', title] : []), '--model', model ?? CLAUDE_MODEL_WHEN_NONE_IS_NAMED, ...(effort ? ['--effort', effort] : []), poteto ? `/pstack:poteto-mode ${brief}` : brief],
   codex: ({ model, effort }: Runs, brief: string) => ['codex', ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : []), brief],
   agy: ({ model, effort }: Runs, brief: string) => ['agy', ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), '-i', brief],
 }
@@ -62,10 +62,10 @@ export const ACCEPTED_BY_THE_BODY = '照票正文的完成标准逐条贴证据�
 const NEXT_ACCEPT = '照票上 Acceptance criteria；开 PR 不合并'
 type Agent = keyof typeof WORKER_ARGV
 const isAgent = (name: string): name is Agent => Object.hasOwn(WORKER_ARGV, name)
-const USAGE = `用法：nawaban dispatch <票 | --name <worker> --brief "<目标、范围>" --accept "<怎样算做完>"> [--brief "<票正文之外的>"] [--check '<验收命令>']... [--agent ${Object.keys(WORKER_ARGV).join('|')}] [--model <m>] [--to <终端>]`
+const USAGE = `用法：nawaban dispatch <票 | --name <worker> --brief "<目标、范围>" --accept "<怎样算做完>"> [--brief "<票正文之外的>"] [--check '<验收命令>']... [--agent ${Object.keys(WORKER_ARGV).join('|')}] [--model <m>] [--no-poteto] [--to <终端>]`
 const USAGE_NEXT = 'nawaban dispatch --help 看每个参数'
 
-type Args = Runs & { ref: string | undefined; name: string | undefined; brief: string; accept: string; checks: string[]; agent: Agent; to: string | undefined }
+type Args = Runs & { ref: string | undefined; name: string | undefined; brief: string; accept: string; checks: string[]; agent: Agent; to: string | undefined; poteto: boolean }
 type Checked = { as: string; task: MessageView | null; root: string; orch: string; name: string; who: string; lane: string | null; body: string; before: Before | null }
 type Worktree = { path: string; branch: string; branchIsNew: boolean }
 export const CHECKS_NOTE = '验收检查：'
@@ -85,6 +85,7 @@ function parseDispatchArgs(argv: string[]): Args {
       check: { type: 'string', multiple: true },
       agent: { type: 'string', default: 'claude' },
       model: { type: 'string' },
+      'no-poteto': { type: 'boolean' },
       to: { type: 'string' },
       json: { type: 'boolean' },
     },
@@ -92,7 +93,7 @@ function parseDispatchArgs(argv: string[]): Args {
   const [ref] = positionals
   if (positionals.length > 1 || (ref ? a.accept : !a.name || !a.brief || !a.accept) || !isAgent(a.agent!)) throw new Refused(USAGE, 2, USAGE_NEXT)
   if (a.check?.length && !ref) throw new Refused('--check 记在票上，merge 时跑：不带票的派发没有票可记', 2)
-  return { ref, name: a.name, brief: a.brief ?? NEXT_BRIEF, accept: a.accept ?? ACCEPTED_BY_THE_BODY, checks: a.check ?? [], agent: a.agent, model: a.model, effort: undefined, to: a.to }
+  return { ref, name: a.name, brief: a.brief ?? NEXT_BRIEF, accept: a.accept ?? ACCEPTED_BY_THE_BODY, checks: a.check ?? [], agent: a.agent, model: a.model, effort: undefined, to: a.to, poteto: !a['no-poteto'] }
 }
 
 async function refuseBeforeAnythingStarts(a: Args): Promise<Checked> {
@@ -331,10 +332,17 @@ export async function workerRulesOfTheInstalledPstackElseNull(): Promise<string 
   try {
     const { plugins } = JSON.parse(await readFile(INSTALLED_PLUGINS(), 'utf8')) as { plugins: Record<string, { scope: string; installPath: string }[]> }
     const installs = Object.entries(plugins).flatMap(([name, at]) => (name.startsWith('pstack@') ? at : []))
-    return installs.filter((i) => i.scope === 'user').map((i) => join(i.installPath, 'skills', 'poteto-mode', 'worker.md')).find((path) => existsSync(path)) ?? null
-  } catch {
-    return null
-  }
+    const found = installs.filter((i) => i.scope === 'user').map((i) => join(i.installPath, 'skills', 'poteto-mode', 'worker.md')).find((path) => existsSync(path))
+    if (found) return found
+  } catch {}
+  if (process.env.CLAUDE_CONFIG_DIR) return null
+  const home = homedir()
+  const fallbacks = [
+    join(home, '.gemini', 'config', 'plugins', 'pstack', 'skills', 'poteto-mode', 'worker.md'),
+    join(home, '.codex', 'plugins', 'pstack', 'skills', 'poteto-mode', 'worker.md'),
+    join(home, '.agents', 'skills', 'poteto-mode', 'worker.md'),
+  ]
+  return fallbacks.find((path) => existsSync(path)) ?? null
 }
 
 const NO_WORKER_RULES = '没找到装好的 pstack 的 worker.md，派单第一行没写 Read'
@@ -598,7 +606,7 @@ export function dispatch(argv: string[]): Promise<number> {
         json: { ticket: checked.who, terminal: worker.address, profile: as, lane: checked.lane, orchestrator: checked.orch, assigned: true, woken },
       }
     }
-    const rules = a.agent === 'claude' ? await workerRulesOfTheInstalledPstackElseNull() : null
+    const rules = a.poteto ? await workerRulesOfTheInstalledPstackElseNull() : null
     const overlaps = await workersTouching(checked.root, filesNamedIn(checked.root, `${checked.body}\n${a.brief}`))
     const wt = await worktreeFor(checked.root, checked.name, checked.before?.takeover ?? null)
     const peers = await peersLines(checked.task?.channel, overlaps)
@@ -610,7 +618,7 @@ export function dispatch(argv: string[]): Promise<number> {
     if (checked.task?.task?.for) await boardCliElseNothingToClaim(['tasks', 'assign', checked.task.id, '--pool', '--json'], `已派给 hc ${address}，但 ${checked.who} 还排给 ${checked.task.task.for}，放回公共池失败，它领不了`)
     await recordDispatchAndChecksAsThisWindow(checked, a, address)
     return {
-      ...moreOf(crowded, heldElsewhereWarning(checked.task), checked.before?.alive ? oldWorkerAlive(checked.before.alive) : null, a.agent === 'claude' && !rules ? NO_WORKER_RULES : null),
+      ...moreOf(crowded, heldElsewhereWarning(checked.task), checked.before?.alive ? oldWorkerAlive(checked.before.alive) : null, a.poteto && a.agent === 'claude' && !rules ? NO_WORKER_RULES : null),
       done: `派出 ${checked.who} → hc ${address}${lane} · ${wt.path} · 回报给 ${checked.orch}`,
       json: { ticket: checked.who, terminal: address, worktree: wt.path, branch: wt.branch, lane: checked.lane, orchestrator: checked.orch, assigned: false },
     }

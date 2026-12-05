@@ -205,6 +205,7 @@ const COMMANDS: Record<string, Command> = {
       ['--name <名>', 'worker 名；不带票时必填，什么都不记'],
       ['--agent claude|codex|agy', '默认 claude'],
       ['--model <模型>', 'claude 默认 opus'],
+      ['--no-poteto', '显式关闭 pstack poteto-mode 注入'],
       ['--to <终端>', '续用这个终端里在跑的 worker，只在它有搬不动的未提交改动或在跑的进程时用：它空着就叫它现在领，否则做完手上那张自己领'],
       ['--native', '新派法，先只派 nawaban 的票：worker 带 BOARD_PROFILE 直接用 vb 领票；只收 --brief、--check、--model'],
       ['--json', '输出 JSON'],

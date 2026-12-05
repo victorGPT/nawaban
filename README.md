@@ -1,42 +1,23 @@
 # nawaban
 
-**A local task tracker for Claude Code and Codex sessions: tasks, plus an append-only log of the notes, decisions and links that show how each one got done.**
+Local task tracker and Herdr orchestration layer built on `@vercel/board`.
 
-Your agents publish a spec, split it into tasks, claim the ones that are ready and record what they decide along the way. Everything lives in one SQLite file on your machine. You watch it in a panel beside your terminals, and the agents only stop to ask you what is yours to decide.
+## Architecture
+- **Go forwarder (`cmd/nawaban`) + Bun daemon (`board/src/daemon.ts`)**: ~2ms Unix-socket fast path for `hook`, `status`, `json`, `board`, `osc`, `version`, `backup`; single persistent `serve` process owns SQLite (`~/.nawaban/board/local.db`), HTTP `:4100`, Web UI, SSE, GitHub sync, and `hc events` watcher.
+- **Single-process TS hooks (`board/src/hook-engine.ts`)**: unified Claude Code (`hooks/hooks.json`) and Antigravity (`hooks.json`) guards, 30m-throttled lease renewal, `ask-guard`, OSC 7501 status emission, and event-driven worker watchdog.
+- **Herdr panel (`herdr/mods/nawaban-board/`)**: native side panel for decisions, OKRs, tasks, and capture.
+- **Skills (`skills/`)**: `nawaban` (worker) and `orchestrator` (planner/dispatcher).
 
-nawaban has three parts:
-
-- **CLI** (`board/src/cli.ts`, `nawaban` on PATH): a Node command line over the local board `nawaban serve` keeps; every read and write goes through it. Its messages are in Chinese.
-- **Skills** (`skills/`): instructions that tell an agent how to publish a spec and its tasks, claim one, record what it did and close it, and how to orchestrate workers.
-- **Herdr panel** (`herdr/mods/nawaban-board/`): a read-only view of the board in the [Herdr](https://herdr.dev) app.
-
-The checkout installs as a Claude Code, Codex or Antigravity plugin ([install](docs/install.md#plugin-install)). It ships the skills in `skills/`, and `hooks/hooks.json` registers SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop hooks for the orchestrator. Codex runs them only after you trust them in `/hooks`. Antigravity runs them through the root `hooks.json` and `hooks/agy.mjs`.
-
-## See it in Herdr
-
-![The nawaban panel in Herdr: the project, how many windows and how many items wait in other projects, then the table of windows](docs/images/herdr-panel.png)
-
-The panel lists the windows of the current space, joined with the board: a card for each window waiting on you, with its question, then a table of what the others are doing (停了, 完成, 在干), and the idle ones in one row. A window is waiting on you when its agent needs you to answer or act. A click on a card or row goes to that window. Its labels are in Chinese, or English.
+![Herdr panel](docs/images/herdr-panel.png)
 
 ## Install
+macOS (requires `git`, `bun`, `go`, `node >= 22.18`, `pnpm`, `claude`):
 
-Requirements: Git and Python 3.9 or newer, Claude Code or Codex, and the Herdr app for the panel.
-
-In the project that should get a board, paste this into Claude Code or Codex:
-
-```text
-Install nawaban by following https://github.com/victorGPT/nawaban/blob/main/docs/install.md and create a board in this project.
+```sh
+git clone https://github.com/victorGPT/nawaban ~/.nawaban/plugin && ~/.nawaban/plugin/install.sh
 ```
 
-The agent clones nawaban to `~/nawaban`, installs the plugin and creates the board. Without Herdr, on macOS, one command installs the board, its web page and the plugin instead: see [docs/install.md](docs/install.md#without-herdr-one-command-macos). Start a new session afterwards so the `nawaban` skill loads. [docs/install.md](docs/install.md) has the same steps by hand, the Codex setup and how to add the panel to a Herdr layout.
-
-## More
-
-- [GLOSSARY.md](GLOSSARY.md): what task, frontier, claim, decision and the other terms mean.
-- [docs/development.md](docs/development.md): repository layout and running the tests.
-
-縄 (nawa, rope) and 板 (ban, board): before a building rises, ropes on bare ground mark where the walls will go.
+See [docs/install.md](docs/install.md) for Codex/Antigravity/Herdr setup and [docs/development.md](docs/development.md) for testing and benchmarks.
 
 ## License
-
 [MIT](LICENSE)

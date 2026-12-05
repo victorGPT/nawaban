@@ -6,8 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/leader-index.sh\"",
-            "timeout": 30,
+            "command": "nawaban hook claude SessionStart",
+            "timeout": 10,
             "onFailure": "continue"
           }
         ]
@@ -18,14 +18,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/orchestrator-declare.sh\"",
-            "timeout": 30,
-            "onFailure": "continue"
-          },
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/page-writes.sh\"",
-            "timeout": 15,
+            "command": "nawaban hook claude UserPromptSubmit",
+            "timeout": 10,
             "onFailure": "continue"
           }
         ]
@@ -37,9 +31,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool.sh\"",
-            "timeout": 60,
-            "onFailure": "continue"
+            "command": "nawaban hook claude PreToolUse",
+            "timeout": 10
           }
         ]
       }
@@ -49,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/post-tool.sh\"",
+            "command": "nawaban hook claude PostToolUse",
             "timeout": 10,
             "onFailure": "continue"
           }
@@ -61,17 +54,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/inbox.sh\"",
-            "timeout": 10,
-            "onFailure": "continue"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/ask-guard.sh\"",
+            "command": "nawaban hook claude Stop",
             "timeout": 10,
             "onFailure": "continue"
           }

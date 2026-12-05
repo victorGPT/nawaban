@@ -19,7 +19,7 @@ const MERGE_LINE_OF_THE_NATIVE_MERGE = MERGE_LINE.replace('nawaban merge <PR 号
 const MODEL_WHEN_NONE_IS_NAMED = 'opus'
 const ENV_NAMING_THIS_BOARD_NOT_ITS_TOKEN = ['NAWABAN_BOARD_DIR', 'NAWABAN_BOARD_PORT', 'BOARD_URL']
 const INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES = 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false'
-const USAGE = '用法：nawaban dispatch <票> --native [--brief "<票正文之外的>"] [--check \'<验收命令>\']... [--model <m>]'
+const USAGE = '用法：nawaban dispatch <票> --native [--brief "<票正文之外的>"] [--check \'<验收命令>\']... [--model <m>] [--no-poteto]'
 
 type Worktree = { path: string; branch: string; from: string; branchIsNew: boolean }
 
@@ -90,7 +90,7 @@ async function recordedAfterTheHandover(address: string, ref: string, work: () =
 
 export function dispatchNatively(argv: string[]): Promise<number> {
   return answer(argv, async () => {
-    const { values: a, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { brief: { type: 'string' }, check: { type: 'string', multiple: true }, model: { type: 'string' }, json: { type: 'boolean' } } })
+    const { values: a, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { brief: { type: 'string' }, check: { type: 'string', multiple: true }, model: { type: 'string' }, 'no-poteto': { type: 'boolean' }, json: { type: 'boolean' } } })
     const [ref] = positionals
     if (!ref || positionals.length > 1) throw new Refused(USAGE, 2)
     const task = await resolve(ref)
@@ -111,10 +111,11 @@ export function dispatchNatively(argv: string[]): Promise<number> {
     const checks = a.check ?? []
     const { principal } = (await upstreamAnswer(['whoami'])) as { principal: string }
     const wt = await worktreeFor(root, name)
-    const brief = briefFor(key(task), task.id, as, wt, a.brief ?? NEXT_BRIEF, checks, await workerRulesOfTheInstalledPstackElseNull())
+    const poteto = !a['no-poteto']
+    const brief = briefFor(key(task), task.id, as, wt, a.brief ?? NEXT_BRIEF, checks, poteto ? await workerRulesOfTheInstalledPstackElseNull() : null)
     const env = [`BOARD_PROFILE=${as}`, ...ENV_NAMING_THIS_BOARD_NOT_ITS_TOKEN.flatMap((k) => (process.env[k] ? [`${k}=${process.env[k]}`] : [])), INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES]
     const assignedAsBefore = await assignedBeforeTheWorkerCanClaim(task, as, principal, root, wt)
-    const address = await startedElseUndone(root, wt, name, ['env', ...env, 'claude', '-n', workerTitle(task.text.split('\n')[0]!, key(task)), '--session-id', session, '--model', model, ...(effort ? ['--effort', effort] : []), `/pstack:poteto-mode ${brief}`], assignedAsBefore)
+    const address = await startedElseUndone(root, wt, name, ['env', ...env, 'claude', '-n', workerTitle(task.text.split('\n')[0]!, key(task)), '--session-id', session, '--model', model, ...(effort ? ['--effort', effort] : []), poteto ? `/pstack:poteto-mode ${brief}` : brief], assignedAsBefore)
     await recordedAfterTheHandover(address, key(task), async () => {
       await quietly(said)(['label', task.id, `terminal=${address}`])
       await board().as(profile()).reply(task.id, block('nawaban-dispatch@2', { worker: name, terminal: address, accept: ACCEPTED_BY_THE_BODY, orchestrator: orch, agent: 'claude', model }))

@@ -1,69 +1,57 @@
 # nawaban
 
-人和 agent 共用的名词，括号里是英文名。
+人和 agent 共用的双语术语表。
 
 ## 票
-
 **票**(Task)
-有标题和 markdown 正文的工作单元，正文写要做什么和成功判据（Acceptance criteria）。spec 也是票。
-_Current identifiers_: `create`, `show`, `list`
+带标题、正文（`## What to build`、`## Acceptance criteria`）与追加式日志的工作单元；spec 也是票。
+_Current identifiers_: `vb tasks create`, `vb read`, `vb tasks`
 
 **可开工**(Frontier)
-没人认领、前置都已关闭的未关闭票。
-_Current identifiers_: `list --frontier`
+无人认领且前置依赖已全关的未关闭票。
+_Current identifiers_: `vb tasks --state ready`
 
 **状态**(Status)
-未关闭、完成或作废，变化记进事件。
-_Current identifiers_: `close --done`, `close --cancelled`, `close --reopen`
+`ready` / `claimed` / `blocked` / `completed` / `canceled`，变更记进事件。
+_Current identifiers_: `vb tasks complete`, `vb tasks cancel`
 
 **等你**(Waiting on you)
-挂起等人回答的票，挂起交出认领。`resolve` 记提炼后的结论，不记原话，票回到挂起它的身份。
-_Current identifiers_: `event <票> wait`, `event <票> resolve`
+挂起等人答复或动手的票（`needs_input`），挂起时交还认领；`resolve` 记提炼结论并指回原持票人。
+_Current identifiers_: `vb tasks block --kind needs_input`, `vb tasks unblock`
 
 **事件**(Event)
-票日志里只增不改的一条。
-_Current identifiers_: `event <票> <类>`
+票线程上只增不改的回复（进展 `note`、决策 `decision`、链接 `link`、待决 `ask`、已决 `resolve`）。
+_Current identifiers_: `vb reply`
 
-## 会话
-
+## 会话与编排
 **窗口**(Session)
-做票的会话。身份依次取 `CODEX_THREAD_ID`、`ANTIGRAVITY_CONVERSATION_ID`、`CLAUDE_CODE_SESSION_ID`、`NAWABAN_OWNER`、本机用户名。
+做票的会话。身份依次取 `BOARD_PROFILE`、`CODEX_THREAD_ID`、`ANTIGRAVITY_CONVERSATION_ID`、`CLAUDE_CODE_SESSION_ID`、`NAWABAN_OWNER`、OS 用户名。
 _Current identifiers_: `profile()`
 
 **认领**(Claim)
-把票的会话设成自己。别人持有时失败，`--take` 才接手。
-_Current identifiers_: `claim`, `claim --take`, `claim --release`
+持有票的租约（`--lease 1h`，`PostToolUse` 每 30 分钟自动续租），持久化在 `claims.json`。
+_Current identifiers_: `vb tasks claim`, `vb tasks release`
 
 **编排者**(Orchestrator)
-用户对话的会话，用 `/nawaban:orchestrator` 声明，一个仓库一个。它派 worker、收回报。
+每个仓库唯一的规划与派活会话，由 `/nawaban:orchestrator` 声明（Herdr 中以 `hc label role=orchestrator` 为唯一事实源）。
 _Current identifiers_: `status`, `dispatch`, `merge`
 
-## 决策
-
+## 决策与 OKR
 **待决策项**(Decision Request)
-交决策者拍板的一件事，简称待决。要写决策事项、关联 KR、背景、至少两条「方案 ｜ 代价 ｜ 单向门或双向门」、建议。缺项或占位就拒。已决只记提炼后的结论。
-_Current identifiers_: `event <票> ask`
+需决策者拍板的一件事（`awaiting_approval`）：决策事项、KR、背景、至少两条「方案｜代价｜单向/双向门」、建议。
+_Current identifiers_: `nawaban-ask@1`, `nawaban-ask-request@1`
 
 **决策记录**(Decision Record)
-一次选择：决定、背景、否决方案和原因，可选影响。
-_Current identifiers_: `event <票> decision`
-
-## OKR
-
-**目标**(Objective)
-决策者定的方向，定性，一句话。agent 照 orchestrator 的 o-check 六条体检。
-
-**关键结果**(Key Result)
-O 下带目标值的结果读数。agent 起草，决策者点头。
+一次选择的结论、背景与否决方案。
+_Current identifiers_: `nawaban-decision@1`
 
 **OKR 进度**(OKR progress)
-`okr` 量每条 KR 的现值对目标：达标、未达标、人数不够、过期、未测，和一周前比。
+量测 `docs/agents/okr.toml` 中各 O / KR 的现值对目标，并与一周前对比。
 _Current identifiers_: `okr`, `json okr`, `docs/agents/okr.toml`
 
 ## 数据
-
 **看板**(Board)
-存全部票和事件的 SQLite：`~/.nawaban/board/local.db`。
+由常驻进程独占的本地 SQLite：`~/.nawaban/board/local.db`。
 
 **同步仓库**(Synced repository)
-`github-sync.json` 列的 GitHub 仓库。issue 成票 `<项目>-<N>`，CLI 不认 `#N`，改 issue 用 `event note`。
+`github-sync.json` 登记的 GitHub 仓库，issue 映射为 `<项目>-<N>`。
