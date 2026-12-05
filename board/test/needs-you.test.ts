@@ -18,6 +18,7 @@ it('groups what waits on a person by why, one line per ticket, and leaves out ti
     row('SAID-1', { progress: { body: '受阻（动手），详情在票上', at: secondsAgo(40) } }),
     row('SAID-2', { progress: { body: '受阻（其他），等上游修 bug', at: secondsAgo(40) } }),
     row('SAID-3', { progress: { body: '受阻（确认），登录弹窗', at: secondsAgo(40) } }),
+    row('TRUST-1', { unclaimed_dispatch: { terminal: 't5', at: secondsAgo(3) } }),
     row('IDLE-1', { progress: { body: '已完成：一半', at: secondsAgo(40) } }),
   ]
   const windows: Record<string, object | null> = {
@@ -25,15 +26,17 @@ it('groups what waits on a person by why, one line per ticket, and leaves out ti
     t2: { status: { state: 'working' }, status_ms: NOW - 40 * MINUTE },
     t3: null,
     t4: { status: { state: 'working' }, status_ms: NOW - 40 * MINUTE },
+    t5: { status: { state: 'blocked', msg: 'Trust this folder?' }, status_ms: NOW - 2 * MINUTE },
   }
   expect(needsYouText(rows, (t) => windows[t] as never, NOW)).toBe(
     [
-      '等你 8 件',
+      '等你 9 件',
       '等你决定',
       '  ASK-1  要不要上生产',
       '等你点确认',
       '  DIALOG-1  t1 Allow Bash? 4 分钟',
       '  SAID-3  受阻（确认），登录弹窗',
+      '  TRUST-1  t5 Trust this folder? 2 分钟',
       '等你动手',
       '  WAIT-1  把放行文件放到 ~/.nawaban/approve',
       '  SAID-1  受阻（动手），详情在票上',

@@ -217,6 +217,29 @@ it('does not take its own 停滞 note for a heartbeat, so a worker still silent 
   }
 })
 
+it('leaves alone a ticket held for a person, though the window that held it still works', async () => {
+  await freshProject('p-waiting')
+  const { task } = await team.as(null).tasks.create('p-waiting', { id: 'H-5', text: 'H-5', labels: { key: 'H-5' } })
+  const id = task.id
+  const claim = await team.as('cc-bbbb2222').tasks.claim(id, { lease: 3600 })
+  await team.label(id, { set: { terminal: 't55' } })
+  await claim.block('要你上传文件', { kind: 'needs_input' })
+  const now = Date.now() + 25 * MINUTE
+  await terminals({ t55: working(now - 30 * MINUTE) })
+  await patrolOnce(team, boardDir, now)
+  expect(await ticketSays(id)).toEqual([])
+})
+
+it('records 停滞 on the ticket for a dispatched worker stuck at the trust dialog before it could claim', async () => {
+  await freshProject('p-trust')
+  const { task } = await team.as(null).tasks.create('p-trust', { id: 'H-6', text: 'H-6', labels: { key: 'H-6' } })
+  await team.reply(task.id, block('nawaban-dispatch@2', { worker: 'w', terminal: 't56', accept: 'a', orchestrator: ORCH }))
+  const now = Date.now()
+  await terminals({ t56: { status: { app: 'claude-code', state: 'blocked', msg: 'Trust this folder?' }, status_ms: now - 22 * MINUTE } })
+  await patrolOnce(team, boardDir, now)
+  expect((await ticketSays(task.id)).slice(1)).toEqual(['停滞：卡在确认弹窗 22 分钟'])
+})
+
 it('counts the progress hook as a heartbeat, so a worker it stamped within 20 minutes is not stalled', async () => {
   await freshProject('p-beating')
   const id = await heldBy('p-beating', 'H-2', 't52')

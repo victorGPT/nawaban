@@ -15,13 +15,14 @@ export type Row = {
   waiting?: string | null
   pending?: { brief: string } | null
   progress?: { body: string } | null
+  unclaimed_dispatch?: { terminal: string } | null
 }
 export type Stall = { why: '没心跳' | '卡在确认弹窗'; minutes: number }
 
 const MINUTE_MS = 60_000
 export const STALLED_AFTER_MINUTES = 20
 const LINE_CHARS = 60
-const AT_A_DIALOG = 'blocked'
+export const AT_A_DIALOG = 'blocked'
 const REASONS = ['决定', '确认', '动手', '其他'] as const
 type Reason = (typeof REASONS)[number]
 const REPORT_OF_A_BLOCK = /^受阻(?:\s*[（(]\s*([^）)]*?)\s*[）)])?/
@@ -51,11 +52,14 @@ export function stallOf(row: Pick<Row, 'live' | 'active_at'>, window: Window, no
   return minutes >= STALLED_AFTER_MINUTES ? { why: '没心跳', minutes } : null
 }
 
+const watchedTerminalOf = (row: Row) => (row.session ? row.terminal : row.unclaimed_dispatch?.terminal) ?? null
+
 export function needsYouOf(row: Row, window: Window | null | undefined, now: number): { group: Group; line: string } | null {
   if (row.pending) return { group: '等你决定', line: row.pending.brief }
   if (row.waiting) return { group: '等你动手', line: row.waiting }
-  const held = row.session && row.terminal ? row.terminal : null
-  if (held && window?.status?.state === AT_A_DIALOG) return { group: '等你点确认', line: `${held} ${window.status.msg || '等确认'} ${minutesSince(window.status_ms ?? now, now)} 分钟` }
+  const watched = watchedTerminalOf(row)
+  const held = row.session ? watched : null
+  if (watched && window?.status?.state === AT_A_DIALOG) return { group: '等你点确认', line: `${watched} ${window.status.msg || '等确认'} ${minutesSince(window.status_ms ?? now, now)} 分钟` }
   const reason = row.progress ? blockedReasonOf(row.progress.body) : null
   if (reason) return { group: GROUP_OF_REASON[reason], line: row.progress!.body }
   if (held && window === null) return { group: '停滞的 worker', line: `${held} 终端已死` }
@@ -65,7 +69,8 @@ export function needsYouOf(row: Row, window: Window | null | undefined, now: num
 
 export function needsYouText(rows: Row[], windowOf: (terminal: string) => Window | null | undefined, now: number): string {
   const found = rows.flatMap((r) => {
-    const needs = needsYouOf(r, r.terminal ? windowOf(r.terminal) : undefined, now)
+    const watched = watchedTerminalOf(r)
+    const needs = needsYouOf(r, watched ? windowOf(watched) : undefined, now)
     return needs ? [{ ...needs, id: r.id }] : []
   })
   return [
@@ -82,8 +87,8 @@ export async function needsYouNow(team: Team, dir: string, project: string | und
   const rows = (board.columns as { key: string; tasks: Row[] }[]).filter((c) => c.key !== 'done').flatMap((c) => c.tasks)
   const listed = await liveTerminalsElseNullUnread()
   const live = listed ? new Set(listed.map((t) => t.address)) : null
-  const held = [...new Set(rows.flatMap((r) => (r.session && r.terminal ? [r.terminal] : [])))]
-  const windows = new Map(await Promise.all(held.map(async (t) => [t, !live ? undefined : live.has(t) ? ((await terminalOf(t)) ?? undefined) : null] as const)))
+  const watched = [...new Set(rows.flatMap((r) => watchedTerminalOf(r) ?? []))]
+  const windows = new Map(await Promise.all(watched.map(async (t) => [t, !live ? undefined : live.has(t) ? ((await terminalOf(t)) ?? undefined) : null] as const)))
   return needsYouText(rows, (t) => windows.get(t), now)
 }
 

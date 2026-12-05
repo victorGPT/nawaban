@@ -10,7 +10,7 @@ import { retiringByItselfIsOff } from './owed.ts'
 import { short } from './orchestrator.ts'
 import { boardData, tasksOf } from './views.ts'
 import { mainCheckoutRealPathOf } from './host.ts'
-import { stallOf, type Stall } from './needs-you.ts'
+import { AT_A_DIALOG, stallOf, type Stall } from './needs-you.ts'
 import type { Live } from './progress.ts'
 
 const exec = promisify(execFile)
@@ -55,6 +55,9 @@ async function findingOf(project: string, row: Row, live: Set<string>, holding: 
   const unclaimed = row.unclaimed_dispatch
   if (!row.session) {
     if (!unclaimed || !live.has(unclaimed.terminal) || holding.has(unclaimed.terminal)) return null
+    const starting = await terminalOf(unclaimed.terminal)
+    const atTheTrustDialog = starting?.status?.state === AT_A_DIALOG ? stallOf(row, starting, now) : null
+    if (atTheTrustDialog) return at(unclaimed.terminal, atTheTrustDialog.why, atTheTrustDialog.minutes)
     const minutes = Math.floor((now - unclaimed.at * 1000) / MINUTE_MS)
     return minutes >= UNCLAIMED_AFTER_MINUTES ? at(unclaimed.terminal, '没领', minutes, await lastLineOf(unclaimed.terminal)) : null
   }
@@ -66,7 +69,7 @@ async function findingOf(project: string, row: Row, live: Set<string>, holding: 
   const minutes = seen.status_ms ? Math.floor((now - seen.status_ms) / MINUTE_MS) : 0
   const saidBlocked = SAID_BLOCKED_ON_THE_TICKET.test(row.progress?.body ?? '')
   if (!SITTING_AT_THE_PROMPT.includes(word)) {
-    const stall = saidBlocked ? null : stallOf(row, seen, now)
+    const stall = saidBlocked || row.waiting ? null : stallOf(row, seen, now)
     return stall ? at(row.terminal, stall.why, stall.minutes) : null
   }
   const stuck = heldTicketState(row, { status: 'idle' }) === 'stopped' && minutes >= STUCK_AFTER_IDLE_MINUTES && !saidBlocked
