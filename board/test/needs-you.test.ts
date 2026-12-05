@@ -24,6 +24,7 @@ it('groups what waits on a person by why, one line per ticket, and leaves out ti
     row('SAID-3', { progress: { body: '受阻（确认），登录弹窗', at: secondsAgo(40) } }),
     held('PROMPT-1', 't9', { active_at: secondsAgo(16) }),
     held('PROMPT-2', 't10', { active_at: secondsAgo(25) }),
+    row('QUEUED-ASK-1', { unclaimed_dispatch: { terminal: 't1', at: secondsAgo(3) }, waiting: '要不要部署生产', pending: { brief: '要不要部署生产' } }),
     row('QUEUED-1', { unclaimed_dispatch: { terminal: 't1', at: secondsAgo(3) } }),
     row('TRUST-1', { unclaimed_dispatch: { terminal: 't5', at: secondsAgo(3) } }),
     row('IDLE-1', { progress: { body: '已完成：一半', at: secondsAgo(40) } }),
@@ -39,9 +40,10 @@ it('groups what waits on a person by why, one line per ticket, and leaves out ti
   }
   expect(needsYouText(rows, (t) => windows[t] as never, NOW)).toBe(
     [
-      '等你 10 件',
+      '等你 11 件',
       '等你决定',
       '  ASK-1  要不要上生产',
+      '  QUEUED-ASK-1  要不要部署生产',
       '等你点确认',
       '  DIALOG-1  t1 Allow Bash? 4 分钟',
       '  SAID-3  受阻（确认），登录弹窗',
@@ -76,11 +78,18 @@ it('drops a blocked report once the ticket is claimed or dispatched after it, by
     await team.as('cc-cccc3333').reply(id, '受阻（决定），要不要上生产')
   })
   const { task: root } = await team.as(null).tasks.create('elsewhere', { id: 'ROOT-1', text: 'ROOT-1', labels: { key: 'ROOT-1' } })
+  const crossThreadTimesAreMilliseconds = () => new Promise((resolve) => setTimeout(resolve, 5))
   const { task: reopened } = await team.as(null).tasks.create('p', { id: 'REOPENED-1', text: 'REOPENED-1', labels: { key: 'REOPENED-1', 'issue-root': root.id } })
   await team.as('cc-aaaa1111').reply(root.id, '受阻（动手），上传文件')
+  await crossThreadTimesAreMilliseconds()
   await team.as('cc-dddd4444').tasks.claim(reopened.id, { lease: 3600 })
+  const { task: root2 } = await team.as(null).tasks.create('elsewhere', { id: 'ROOT-2', text: 'ROOT-2', labels: { key: 'ROOT-2' } })
+  const { task: reopened2 } = await team.as(null).tasks.create('p', { id: 'REOPENED-2', text: 'REOPENED-2', labels: { key: 'REOPENED-2', 'issue-root': root2.id } })
+  await team.as('cc-eeee5555').tasks.claim(reopened2.id, { lease: 3600 })
+  await crossThreadTimesAreMilliseconds()
+  await team.as('cc-eeee5555').reply(root2.id, '受阻（动手），请上传文件')
   const rows = ((await boardData(team, 'p')).columns as { key: string; tasks: never[] }[]).flatMap((c) => c.tasks)
-  expect(needsYouText(rows, () => undefined, Date.now())).toBe(['等你 1 件', '等你决定', '  SAID-AFTER-1  受阻（决定），要不要上生产'].join('\n'))
+  expect(needsYouText(rows, () => undefined, Date.now())).toBe(['等你 2 件', '等你决定', '  SAID-AFTER-1  受阻（决定），要不要上生产', '等你动手', '  REOPENED-2  受阻（动手），请上传文件'].join('\n'))
 })
 
 it('says nothing waits when nothing does, and skips what hc could not read', () => {

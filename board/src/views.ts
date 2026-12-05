@@ -195,13 +195,16 @@ function row(m: MessageView, h: History, byId: Map<string, MessageView>, githubR
     claimed_at: h.holds[0] ? Math.floor(h.holds[0].from) : null,
   }
   if (done) return { ...out, done_at: h.done }
+  const pickedUpAt = Math.max(h.holds.at(-1)?.from ?? 0, dispatch ? Date.parse(dispatch.message.createdAt) / 1000 : 0)
+  const predatesTheLastPickup = (r: Reply) =>
+    r.order === undefined ? Date.parse(r.message.createdAt) / 1000 < pickedUpAt : r.order < Math.max(h.claimedAtOrder, dispatch?.order ?? 0)
   const latestNote = notes.findLast((r) => !/^\s*(?:(?:coord|impact|lane):|派发 brief：|巡检：|停滞：)/.test(r.message.text))
   return {
     ...out,
     live: session ? liveOfLabels(m.labels) : null,
     ruling: ruling ? { at: ruling.at, verdict: String(data(ruling.message, 'nawaban-decision')!.verdict) } : null,
     progress: progress(latestNote),
-    progress_predates_pickup: !!latestNote && (latestNote.order ?? 0) < Math.max(h.claimedAtOrder, dispatch?.order ?? 0),
+    progress_predates_pickup: !!latestNote && predatesTheLastPickup(latestNote),
     thread: m.id,
     dispatched: dispatch ? { terminal: String(data(dispatch.message, 'nawaban-dispatch')!.terminal), at: dispatch.message.createdAt } : null,
     blocked_by: open.map((id) => (byId.get(id) ? key(byId.get(id)!) : `#${id}`)).sort(),
