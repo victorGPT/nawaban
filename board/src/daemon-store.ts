@@ -159,25 +159,31 @@ export function claimTokenFor(dir: string, actor: string): string {
   return createHmac('sha256', secret).update(actor.toLowerCase()).digest('base64url')
 }
 
-const claimsMemory = new Map<string, Record<string, Record<string, HeldClaim>>>()
+const claimsMemory = new Map<string, { mtimeMs: number; data: Record<string, Record<string, HeldClaim>> }>()
 
 function loadClaimsFile(dir: string): Record<string, Record<string, HeldClaim>> {
-  const cached = claimsMemory.get(dir)
-  if (cached) return cached
   const file = join(dir, 'claims.json')
+  let mtimeMs = -1
+  try {
+    mtimeMs = statSync(file).mtimeMs
+  } catch {}
+  const cached = claimsMemory.get(dir)
+  if (cached && cached.mtimeMs === mtimeMs) return cached.data
   let data: Record<string, Record<string, HeldClaim>> = {}
-  if (existsSync(file)) {
+  if (mtimeMs >= 0) {
     try {
       data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, Record<string, HeldClaim>>
     } catch {}
   }
-  claimsMemory.set(dir, data)
+  claimsMemory.set(dir, { mtimeMs, data })
   return data
 }
 
 function saveClaimsFile(dir: string, data: Record<string, Record<string, HeldClaim>>): void {
+  const file = join(dir, 'claims.json')
   try {
-    atomicWrite(join(dir, 'claims.json'), JSON.stringify(data) + '\n')
+    atomicWrite(file, JSON.stringify(data) + '\n')
+    claimsMemory.set(dir, { mtimeMs: statSync(file).mtimeMs, data })
   } catch {}
 }
 

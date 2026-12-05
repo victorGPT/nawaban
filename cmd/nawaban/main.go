@@ -92,6 +92,56 @@ func collectEnv() map[string]string {
 	return env
 }
 
+var fastDaemonCommands = map[string]bool{
+	"hook":    true,
+	"status":  true,
+	"json":    true,
+	"board":   true,
+	"osc":     true,
+	"version": true,
+	"backup":  true,
+	"daemon":  true,
+	"help":    true,
+	"-h":      true,
+	"--help":  true,
+}
+
+func resolveNodeCli() (string, string, error) {
+	pluginDir := os.Getenv("NAWABAN_PLUGIN_DIR")
+	if pluginDir == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", "", err
+		}
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		pluginDir = filepath.Dir(filepath.Dir(exe))
+	}
+	cliPath := filepath.Join(pluginDir, "board", "src", "cli.ts")
+	if _, err := os.Stat(cliPath); err != nil {
+		return "", "", err
+	}
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return "", "", err
+	}
+	return nodeBin, cliPath, nil
+}
+
+func execNodeCli(args []string) int {
+	nodeBin, cliPath, err := resolveNodeCli()
+	if err != nil {
+		return execCoreDirect(args)
+	}
+	argv := append([]string{nodeBin, cliPath}, args...)
+	if err := syscall.Exec(nodeBin, argv, os.Environ()); err != nil {
+		fmt.Fprintf(os.Stderr, "nawaban: exec %s %s failed: %v\n", nodeBin, cliPath, err)
+		return 1
+	}
+	return 0
+}
+
 func execCoreDirect(args []string) int {
 	coreBin, err := resolveCoreBin()
 	if err != nil {
@@ -171,7 +221,14 @@ func shouldReadStdin(args []string) bool {
 
 func run(args []string) int {
 	if os.Getenv("BOARD_URL") != "" {
+		if len(args) > 0 && !fastDaemonCommands[args[0]] {
+			return execNodeCli(args)
+		}
 		return execCoreDirect(args)
+	}
+
+	if len(args) > 0 && !fastDaemonCommands[args[0]] {
+		return execNodeCli(args)
 	}
 
 	boardDir := defaultBoardDir()
@@ -180,8 +237,6 @@ func run(args []string) int {
 
 	if len(args) > 0 {
 		switch args[0] {
-		case "serve":
-			return execCoreDirect(args)
 		case "daemon":
 			if len(args) == 1 {
 				return execCoreDirect(args)

@@ -108,39 +108,67 @@ export interface HcEventWatcher {
   stop(): void
 }
 
+const RECONNECT_INITIAL_MS = 1_000
+const RECONNECT_MAX_MS = 30_000
+
 export function startHcEventWatcher(callbacks: HcEventCallbacks): HcEventWatcher {
   if (process.env.NAWABAN_DISABLE_HC_EVENTS === '1') {
     return { stop() {} }
   }
   const dispatcher = createHcEventDispatcher(callbacks)
   let child: ChildProcess | null = null
-  let buf = ''
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let stopped = false
+  let backoffMs = RECONNECT_INITIAL_MS
 
-  try {
-    child = spawn('hc', ['events', '--json'], { stdio: ['ignore', 'pipe', 'ignore'] })
-    child.stdout?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk: string) => {
-      buf += chunk
-      let nl: number
-      while ((nl = buf.indexOf('\n')) !== -1) {
-        const line = buf.slice(0, nl)
-        buf = buf.slice(nl + 1)
-        dispatcher.feedLine(line)
-      }
-    })
-    child.on('error', () => {
-      child = null
-    })
-    child.on('exit', () => {
-      child = null
-    })
-  } catch {
-    child = null
+  const scheduleReconnect = () => {
+    if (stopped || reconnectTimer) return
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      connect()
+    }, backoffMs)
+    backoffMs = Math.min(RECONNECT_MAX_MS, backoffMs * 2)
   }
+
+  const connect = () => {
+    if (stopped) return
+    let buf = ''
+    try {
+      child = spawn('hc', ['events', '--json'], { stdio: ['ignore', 'pipe', 'ignore'] })
+      child.stdout?.setEncoding('utf8')
+      child.stdout?.on('data', (chunk: string) => {
+        backoffMs = RECONNECT_INITIAL_MS
+        buf += chunk
+        let nl: number
+        while ((nl = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, nl)
+          buf = buf.slice(nl + 1)
+          dispatcher.feedLine(line)
+        }
+      })
+      child.on('error', () => {
+        child = null
+        scheduleReconnect()
+      })
+      child.on('exit', () => {
+        child = null
+        scheduleReconnect()
+      })
+    } catch {
+      child = null
+    }
+  }
+
+  connect()
 
   return {
     stop() {
+      stopped = true
       dispatcher.dispose()
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
       if (child && !child.killed) {
         try {
           child.kill('SIGTERM')

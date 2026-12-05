@@ -7,7 +7,8 @@ import { normalizePath, type ProjectConfig } from './daemon-store.ts'
 import { closeGate } from './guard.ts'
 import { gapsOfADecisionCard, SCHEMAS } from './schemas.ts'
 
-const PLUGIN_SKILLS_DIR = normalizePath(join(dirname(fileURLToPath(import.meta.url)), '../../skills'))
+const PLUGIN_ROOT = normalizePath(process.env.NAWABAN_PLUGIN_DIR || join(dirname(fileURLToPath(import.meta.url)), '../..'))
+const PLUGIN_SKILLS_DIR = normalizePath(join(PLUGIN_ROOT, 'skills'))
 
 const WRITE_TOOLS = new Set([
   'Edit',
@@ -42,9 +43,8 @@ const ALLOWED_GH = new Set([
 const ALLOWED_GIT = new Set(['status', 'log', 'fetch', 'pull', 'worktree'])
 const ALLOWED_SCRIPTS = /(?:^|\/)(?:scripts\/(?:merge\.sh|accept\.ts|release\.ts)|herdr\/install-mod\.sh|board\/src\/cli\.ts)$/
 
-const SHELL_REMOVED_QUOTING = /\\\n|['"\\]/g
-const ROLE_LABEL_RE = /\bhc\b[\s\S]*\blabel\b[\s\S]*\brole\b/
-const GH_ISSUE_COMMENT_RE = /(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*gh\s+issue\s+comment\b/m
+const ROLE_LABEL_RE = /(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:\S*\/)?hc\s+[^;&|\n]*\blabel\b[^;&|\n]*\brole\b/m
+const GH_ISSUE_COMMENT_RE = /(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:\S*\/)?gh\s+(?:(?:-R|--repo)\s+\S+\s+|--repo=\S+\s+)*issue\s+comment\b/m
 const STATE_PREFIX_RE = /(?:^|[\s'"(=])(?:#{1,6}\s*)?\**(?:认领|进展|待决|已决|决定|需要你定)\**\s*(?:[（(][^）)\n]*[）)])?\**\s*[：:]/m
 const GH_AS_WORD_RE = /(?:^|[^\w.-])gh\s/
 const HC_RETIRE_HINT_RE = /\bhc\b[\s\S]*\b(?:kill|rm)\b/
@@ -103,15 +103,46 @@ function isInsideRepo(path: string, cwd: string, proj: ProjectConfig): boolean {
   return abs === repo || abs.startsWith(repo + '/')
 }
 
+function stripQuotedText(cmd: string): string {
+  return cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''")
+}
+
+function unquotedHeredocDelimiter(line: string): string | null {
+  let quote: "'" | '"' | null = null
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!
+    if (quote === "'") {
+      if (ch === "'") quote = null
+      continue
+    }
+    if (ch === '\\' && i + 1 < line.length) {
+      i++
+      continue
+    }
+    if (ch === '"') {
+      quote = quote === '"' ? null : '"'
+      continue
+    }
+    if (ch === "'" && !quote) {
+      quote = "'"
+      continue
+    }
+    if (!quote && ch === '<' && line[i + 1] === '<') {
+      const m = /^<<-?\s*['"]?([A-Za-z0-9_]+)['"]?/.exec(line.slice(i))
+      if (m?.[1]) return m[1]
+    }
+  }
+  return null
+}
+
 function stripHeredocs(cmd: string): string {
   const lines = cmd.split('\n')
   const out: string[] = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
     out.push(line)
-    const m = /<<-?\s*['"]?([A-Za-z0-9_]+)['"]?/.exec(line)
-    if (m?.[1]) {
-      const delim = m[1]
+    const delim = unquotedHeredocDelimiter(line)
+    if (delim) {
       while (i + 1 < lines.length) {
         i++
         if (lines[i]!.trim() === delim) break
@@ -198,7 +229,14 @@ function stripEnvPrefix(tokens: string[]): string[] {
   return tokens.slice(i)
 }
 
-function isSegmentAllowed(segment: string): boolean {
+function isTrustedScript(scriptPath: string, cwd: string, proj: ProjectConfig): boolean {
+  if (!ALLOWED_SCRIPTS.test(scriptPath)) return false
+  const abs = normalizePath(resolve(cwd, scriptPath.replace(/^~(?=\/|$)/, homedir())))
+  const repo = normalizePath(proj.path)
+  return abs.startsWith(repo + '/') || abs.startsWith(PLUGIN_ROOT + '/')
+}
+
+function isSegmentAllowed(segment: string, cwd: string, proj: ProjectConfig): boolean {
   const cleaned = segment.replace(/<<-?\s*['"]?[A-Za-z0-9_]+['"]?/g, '').replace(/\b2>(?:\/dev\/null|&1)/g, '')
   const rawTokens = cleaned.match(/(?:'[^']*'|"[^"]*"|\S)+/g) ?? []
   const tokens = stripEnvPrefix(rawTokens).map((t) => t.replace(/^['"]|['"]$/g, ''))
@@ -239,16 +277,16 @@ function isSegmentAllowed(segment: string): boolean {
     return true
   }
 
-  if ((base === 'node' || base === 'bun' || base === 'sh') && tokens[1] && ALLOWED_SCRIPTS.test(tokens[1])) {
+  if ((base === 'node' || base === 'bun' || base === 'sh') && tokens[1] && isTrustedScript(tokens[1], cwd, proj)) {
     return true
   }
-  if (ALLOWED_SCRIPTS.test(prog)) return true
+  if (isTrustedScript(prog, cwd, proj)) return true
   return false
 }
 
 export function checkGlobalToolGuards(tool: NormalizedTool): string | null {
   if (!SHELL_TOOLS.has(tool.name) || !tool.command) return null
-  if (ROLE_LABEL_RE.test(tool.command.replace(SHELL_REMOVED_QUOTING, ''))) {
+  if (ROLE_LABEL_RE.test(stripQuotedText(tool.command))) {
     return ROLE_LABEL_REFUSAL
   }
   if (GH_ISSUE_COMMENT_RE.test(tool.command) && STATE_PREFIX_RE.test(tool.command)) {
@@ -271,7 +309,7 @@ export function extractRetiringTerminals(command: string): string[] {
   for (const seg of splitShellSegments(command.replace(/\\\n/g, ' '))) {
     const rawTokens = seg.match(/(?:'[^']*'|"[^"]*"|\S)+/g) ?? []
     const tokens = stripEnvPrefix(rawTokens).map((t) => t.replace(/^['"]|['"]$/g, ''))
-    if (tokens[0] === 'hc' && (tokens[1] === 'kill' || tokens[1] === 'rm')) {
+    if (tokens[0] && basename(tokens[0]) === 'hc' && (tokens[1] === 'kill' || tokens[1] === 'rm')) {
       for (const w of tokens.slice(2)) {
         if (!w.startsWith('-') && !/[$`*]/.test(w)) named.push(w)
       }
@@ -304,7 +342,7 @@ export function checkOrchestratorToolGuard(
       return `编排者只做编排：禁止使用 ${unsafe}，查改代码请派 worker 或 subagent。`
     }
     for (const seg of splitShellSegments(stripped)) {
-      if (!isSegmentAllowed(seg)) {
+      if (!isSegmentAllowed(seg, cwd, proj)) {
         return `编排者只做编排：禁止直接跑「${seg.slice(0, 60)}」。允许 nawaban/vb/hc/nmem、gh view/list/merge、git status/log/worktree，查改代码请派 worker 或 subagent。`
       }
     }

@@ -10,6 +10,7 @@ import {
   ensureSchemasOnce,
   fastBoardStatus,
   findProjectByPath,
+  listProjectsCached,
   openLocalBoard,
   profile,
   socketPathFor,
@@ -18,7 +19,7 @@ import {
   type BoardHandle,
 } from './daemon-store.ts'
 import { startHcEventWatcher } from './hc-events.ts'
-import { handleHook, invalidateHcRoleCache, tryFastHook, type Harness } from './hook-engine.ts'
+import { computePendingLine, handleHook, invalidateHcRoleCache, tryFastHook, unseenPageWrites, type Harness } from './hook-engine.ts'
 import { okrData } from './okr.ts'
 import { formatOsc7501, type Osc7501Kind, type Osc7501State } from './osc7501.ts'
 import { noPullStates } from './pulls.ts'
@@ -109,43 +110,6 @@ function isBoardWrite(rest: string[]): boolean {
     return sub !== '' && sub !== 'list' && sub !== 'show' && !sub.startsWith('-')
   }
   return WRITE_BOARD_VERBS.has(first)
-}
-
-async function runWithCapturedStdio(
-  work: () => Promise<number>,
-  envOverrides?: Record<string, string | undefined>,
-): Promise<CommandResult> {
-  const origOut = process.stdout.write.bind(process.stdout)
-  const origErr = process.stderr.write.bind(process.stderr)
-  const savedEnv = new Map<string, string | undefined>()
-  if (envOverrides) {
-    for (const [k, v] of Object.entries(envOverrides)) {
-      savedEnv.set(k, process.env[k])
-      if (v === undefined) delete process.env[k]
-      else process.env[k] = v
-    }
-  }
-  let stdout = ''
-  let stderr = ''
-  process.stdout.write = ((chunk: string | Uint8Array) => {
-    stdout += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
-    return true
-  }) as typeof process.stdout.write
-  process.stderr.write = ((chunk: string | Uint8Array) => {
-    stderr += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
-    return true
-  }) as typeof process.stderr.write
-  try {
-    const code = await work()
-    return { code, stdout, stderr }
-  } finally {
-    process.stdout.write = origOut
-    process.stderr.write = origErr
-    for (const [k, v] of savedEnv) {
-      if (v === undefined) delete process.env[k]
-      else process.env[k] = v
-    }
-  }
 }
 
 export async function executeDaemonCommand(
@@ -242,8 +206,19 @@ export async function executeDaemonCommand(
       }
       const proj = values.project ?? findProjectByPath(dir, cwd)?.name
       if (values.line) {
-        const verdict = await handleHook(handle, 'claude', 'Stop', ctx.stdin ?? '{}', { cwd, env })
-        return { code: verdict.exitCode, stdout: verdict.stdout ? verdict.stdout + '\n' : '', stderr: verdict.stderr ?? '' }
+        if (!proj) return { code: 0, stdout: '', stderr: '' }
+        let sid: string | null = null
+        try {
+          const parsed = JSON.parse(ctx.stdin || '{}') as { session_id?: string }
+          sid = parsed.session_id ?? null
+        } catch {}
+        const line = await computePendingLine(handle, proj, sid)
+        return { code: 0, stdout: line ? JSON.stringify({ systemMessage: line }) + '\n' : '', stderr: '' }
+      }
+      if (values.unseen !== undefined) {
+        if (!proj) throw new DomainError(`不知道看哪个项目：${cwd} 不在 repos.json 的任何仓库里`, 2)
+        const text = await unseenPageWrites(b, proj, dir, values.unseen)
+        return { code: 0, stdout: text ? text + '\n' : '', stderr: '' }
       }
       const s = await fastBoardStatus(handle, proj)
       if (values.json) {
@@ -279,7 +254,10 @@ export async function executeDaemonCommand(
       }
       if (what === 'okr') {
         const { values } = parseArgs({ args: jsonRest, options: { repo: { type: 'string' }, project: { type: 'string' } } })
-        const repoPath = values.repo ?? (values.project ? findProjectByPath(dir, cwd)?.path : findProjectByPath(dir, cwd)?.path) ?? cwd
+        const projectMatch = values.project
+          ? listProjectsCached(dir).find((p) => p.name === values.project!.toLowerCase())
+          : findProjectByPath(dir, cwd)
+        const repoPath = values.repo ?? projectMatch?.path ?? cwd
         const data = await okrData(b, dir, repoPath)
         return { code: 0, stdout: JSON.stringify(data) + '\n', stderr: '' }
       }
@@ -295,65 +273,11 @@ export async function executeDaemonCommand(
     }
 
     if (cmd === 'backup') {
-      return runWithCapturedStdio(() => backup(dir), { NAWABAN_BOARD_DIR: dir })
+      const code = await backup(dir)
+      return { code, stdout: '', stderr: '' }
     }
 
-    if (cmd === 'dispatch') {
-      const res = await runWithCapturedStdio(async () => {
-        if (rest.includes('--native')) {
-          return (await import('./native-dispatch.ts')).dispatchNatively(rest.filter((w) => w !== '--native'))
-        }
-        return (await import('./dispatch.ts')).dispatch(rest)
-      }, { ...ctx.env, NAWABAN_BOARD_DIR: dir })
-      handle.cache.invalidate()
-      return res
-    }
-
-    if (cmd === 'merge') {
-      const res = await runWithCapturedStdio(async () => {
-        if (rest.includes('--native')) {
-          return (await import('./native-merge.ts')).mergeNatively(rest.filter((w) => w !== '--native'))
-        }
-        return (await import('./merge.ts')).merge(rest)
-      }, { ...ctx.env, NAWABAN_BOARD_DIR: dir })
-      handle.cache.invalidate()
-      return res
-    }
-
-    if (cmd === 'retire') {
-      const res = await runWithCapturedStdio(async () => {
-        if (rest.includes('--native')) {
-          return (await import('./native-retire.ts')).retireNatively(rest.filter((w) => w !== '--native'))
-        }
-        return (await import('./retire.ts')).retire(rest)
-      }, { ...ctx.env, NAWABAN_BOARD_DIR: dir })
-      handle.cache.invalidate()
-      return res
-    }
-
-    if (cmd === 'tell') {
-      return runWithCapturedStdio(async () => (await import('./dispatch.ts')).tell(rest), { ...ctx.env, NAWABAN_BOARD_DIR: dir })
-    }
-
-    if (cmd === 'okr') {
-      return runWithCapturedStdio(async () => (await import('./okr.ts')).okr(rest, b, dir), { ...ctx.env, NAWABAN_BOARD_DIR: dir })
-    }
-
-    if (cmd === 'web') {
-      return runWithCapturedStdio(async () => {
-        const { web, webOverTailnet } = await import('./server.ts')
-        return rest[0] === '--tailnet' ? webOverTailnet(dir) : web()
-      }, { ...ctx.env, NAWABAN_BOARD_DIR: dir })
-    }
-
-    const actor = profile(env)
-    const fallback = await vb(b.as(actor), [cmd, ...rest], {
-      claims: claimsStoreFor(dir),
-      stdin: ctx.stdin,
-      signal: AbortSignal.timeout(30_000),
-    })
-    if (fallback.code === 0) handle.cache.invalidate()
-    return { code: fallback.code, stdout: fallback.stdout ?? '', stderr: fallback.stderr ?? '' }
+    throw new DomainError(`未知的 daemon 快路径命令：${cmd}`, 2)
   } catch (err) {
     const code = err instanceof DomainError ? err.code : 1
     const message = err instanceof Error ? err.message : String(err)
@@ -423,8 +347,11 @@ export interface DaemonInstance {
   closed: Promise<void>
 }
 
-export async function startDaemon(opts: { dir?: string; idleMs?: number } = {}): Promise<DaemonInstance> {
-  const dir = opts.dir ?? defaultBoardDir()
+export async function attachUnixRpcServer(
+  handle: BoardHandle,
+  opts: { dir?: string; idleMs?: number; closeHandleOnStop?: boolean } = {},
+): Promise<DaemonInstance> {
+  const dir = opts.dir ?? handle.dir
   mkdirSync(dir, { recursive: true })
   const sockPath = socketPathFor(dir)
   mkdirSync(dirname(sockPath), { recursive: true })
@@ -444,14 +371,10 @@ export async function startDaemon(opts: { dir?: string; idleMs?: number } = {}):
 
   const idleMs =
     opts.idleMs ?? (process.env.NAWABAN_DAEMON_IDLE_MS ? Number(process.env.NAWABAN_DAEMON_IDLE_MS) : DEFAULT_IDLE_MS)
-  const handle = openLocalBoard({ dir })
   await ensureSchemasOnce(handle.board, dir)
   const hcWatcher = startHcEventWatcher({
     onRoleInvalidated(terminal, role) {
       invalidateHcRoleCache(terminal, role)
-    },
-    onTerminalSettled() {
-      handle.cache.invalidate()
     },
   })
 
@@ -581,9 +504,17 @@ export async function startDaemon(opts: { dir?: string; idleMs?: number } = {}):
         unlinkSync(pidPath)
       }
     } catch {}
-    await handle.close().catch(() => {})
+    if (opts.closeHandleOnStop !== false) {
+      await handle.close().catch(() => {})
+    }
     resolveClosed()
   }
 
   return { sockPath, dir, stop, closed }
+}
+
+export async function startDaemon(opts: { dir?: string; idleMs?: number } = {}): Promise<DaemonInstance> {
+  const dir = opts.dir ?? defaultBoardDir()
+  const handle = openLocalBoard({ dir })
+  return attachUnixRpcServer(handle, { dir, idleMs: opts.idleMs, closeHandleOnStop: true })
 }

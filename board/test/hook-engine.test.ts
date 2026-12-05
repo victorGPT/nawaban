@@ -93,16 +93,21 @@ it('throttles PostToolUse lease renewals for 30 minutes via in-memory fast path'
 
 it('validates global guards, orchestrator allowlist, retiring terminals, and ask cards', () => {
   expect(checkGlobalToolGuards({ name: 'Bash', filePath: '', command: 'gh issue comment 1 -b "进展：ok"' })).toContain('nawaban')
+  expect(checkGlobalToolGuards({ name: 'Bash', filePath: '', command: 'gh -R acme/repo issue comment 1 -b "进展：ok"' })).toContain('nawaban')
   expect(checkGlobalToolGuards({ name: 'Bash', filePath: '', command: 'vb tasks fail 1 x' })).toContain('vb tasks cancel')
+  expect(checkGlobalToolGuards({ name: 'Bash', filePath: '', command: 'nawaban event T-1 note "修复 hc label role 误拦"' })).toBeNull()
+  expect(checkGlobalToolGuards({ name: 'Bash', filePath: '', command: 'hc label t1 role=orchestrator' })).toContain('编排者标签')
   expect(checkGlobalToolGuards({ name: 'Bash', filePath: '', command: 'git status' })).toBeNull()
 
-  expect(extractRetiringTerminals('hc kill w-1 && hc rm --force w-2')).toEqual(['w-1', 'w-2'])
+  expect(extractRetiringTerminals('hc kill w-1 && /opt/homebrew/bin/hc rm --force w-2')).toEqual(['w-1', 'w-2'])
   expect(extractRetiringTerminals('hc ls --json')).toEqual([])
 
   const proj = { name: 'demo', path: repo }
   expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Write', filePath: join(repo, 'CLAUDE.md'), command: '' })).toBeNull()
   expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Write', filePath: join(repo, 'src/index.ts'), command: '' })).toContain('编排者不写代码')
   expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Bash', filePath: '', command: 'git status && nawaban status' })).toBeNull()
+  expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Bash', filePath: '', command: 'echo "<<EOF"\nrm -rf src' })).toContain('禁止直接跑')
+  expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Bash', filePath: '', command: '/tmp/scripts/merge.sh 1' })).toContain('禁止直接跑')
   expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Bash', filePath: '', command: 'echo $(cat src/a.ts)' })).toContain('命令替换')
   expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Bash', filePath: '', command: 'rm -rf src' })).toContain('禁止直接跑')
 

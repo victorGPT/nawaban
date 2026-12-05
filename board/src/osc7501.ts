@@ -30,7 +30,7 @@ export function formatOsc7501(report: Osc7501Report): string {
   const pairs: string[] = [`state=${report.state}`]
   if (report.id && isValidId(report.id)) pairs.push(`id=${report.id}`)
   if (report.state === 'blocked' && report.kind) pairs.push(`kind=${report.kind}`)
-  if ((report.state === 'working' || report.state === 'blocked') && report.progress !== undefined) {
+  if ((report.state === 'working' || report.state === 'blocked') && report.progress !== undefined && Number.isFinite(report.progress)) {
     const pct = Math.max(0, Math.min(100, Math.round(report.progress)))
     pairs.push(`progress=${pct}`)
   }

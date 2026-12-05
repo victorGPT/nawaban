@@ -23,4 +23,5 @@ it('clamps progress, ignores kind unless blocked, and drops invalid id/app segme
   expect(formatOsc7501({ state: 'working', progress: 150, id: 'bad id', app: 'bad app!' })).toBe(
     '\x1b]7501;state=working:progress=100\x1b\\',
   )
+  expect(formatOsc7501({ state: 'working', progress: Number.NaN })).toBe('\x1b]7501;state=working\x1b\\')
 })

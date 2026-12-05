@@ -81,7 +81,7 @@ write_the_launch_agent() {
   <string>$(xml "$label")</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$(xml "$(command -v node)")</string>
+    <string>$(xml "$(command -v bun)")</string>
     <string>$(xml "$plugin/board/src/cli.ts")</string>
     <string>serve</string>
   </array>

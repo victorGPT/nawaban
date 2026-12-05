@@ -178,6 +178,13 @@ function markRenewed(dir: string, actor: string, now = Date.now()): void {
   } catch {}
 }
 
+function actorForHook(harness: Harness, input: HookInput, env: Record<string, string | undefined>): string {
+  if (env.BOARD_PROFILE) return env.BOARD_PROFILE.toLowerCase()
+  const sid = resolveSession(input)
+  if (sid) return `${harness === 'agy' ? 'agy' : 'cc'}-${sid.slice(0, 8)}`.toLowerCase()
+  return profile(env)
+}
+
 export function tryFastHook(
   dir: string,
   harness: Harness,
@@ -203,14 +210,16 @@ export function tryFastHook(
     const proj = findProjectByPath(dir, cwd)
     const sessionId = resolveSession(input)
     if (!input.agent_id && proj) {
-      const hint = readOrchHint(dir, proj.name)
-      if (matchesOrchHint(hint, sessionId, env)) {
-        const refusal = checkOrchestratorToolGuard(proj, cwd, dir, tool)
-        if (refusal) return denyVerdict(harness, refusal)
-      } else if (env.HC_TERMINAL_ID) {
+      if (env.HC_TERMINAL_ID) {
         const cached = hcRoleCache.get(env.HC_TERMINAL_ID)
         if (!cached || Date.now() - cached.checkedAt >= HC_ROLE_CACHE_TTL_MS) return null
         if (cached.role === 'orchestrator') {
+          const refusal = checkOrchestratorToolGuard(proj, cwd, dir, tool)
+          if (refusal) return denyVerdict(harness, refusal)
+        }
+      } else {
+        const hint = readOrchHint(dir, proj.name)
+        if (matchesOrchHint(hint, sessionId, env)) {
           const refusal = checkOrchestratorToolGuard(proj, cwd, dir, tool)
           if (refusal) return denyVerdict(harness, refusal)
         }
@@ -220,7 +229,7 @@ export function tryFastHook(
   }
 
   if (event === 'PostToolUse') {
-    const actor = profile(env)
+    const actor = actorForHook(harness, input, env)
     if (isRenewThrottled(dir, actor)) return emptyVerdict(harness)
     return null
   }
@@ -341,7 +350,7 @@ async function formatLeaderBrief(
 const answeredSeen = (a: Pick<WebAnswer, 'message'>) => `答 ${a.message}`
 const inboxSeen = (i: Pick<InboxItem, 'id'>) => `收 ${i.id}`
 
-async function unseenPageWrites(b: Board, project: string, dir: string, session: string): Promise<string> {
+export async function unseenPageWrites(b: Board, project: string, dir: string, session: string): Promise<string> {
   const [answers, items] = await Promise.all([webAnswers(b, project), openInboxItems(b, project)])
   const file = join(dir, 'page', `shown-${session.replace(/[^\w-]/g, '_')}.json`)
   let shownLast: unknown = null
@@ -364,7 +373,7 @@ async function unseenPageWrites(b: Board, project: string, dir: string, session:
   return text
 }
 
-async function computePendingLine(handle: BoardHandle, project: string, sessionId: string | null): Promise<string | null> {
+export async function computePendingLine(handle: BoardHandle, project: string, sessionId: string | null): Promise<string | null> {
   const status = await fastBoardStatus(handle, project)
   const items = status.waiting
     .filter((m) => HOLDS_THE_DECISION_MAKER_ANSWERS.has(m.task?.blocked?.kind ?? ''))
@@ -484,8 +493,9 @@ async function checkRetireGuard(
 export async function renewActiveLeases(
   handle: BoardHandle,
   env: Record<string, string | undefined> = process.env,
+  explicitActor?: string,
 ): Promise<number> {
-  const actorName = profile(env)
+  const actorName = explicitActor ?? profile(env)
   const claimed = await listAllTasks(handle.board, { state: 'claimed' })
   const token = claimTokenFor(handle.dir, actorName)
   let renewed = 0
@@ -517,7 +527,7 @@ export async function handleHook(
   const sessionId = resolveSession(input)
 
   if (event === 'PostToolUse') {
-    await renewActiveLeases(handle, env)
+    await renewActiveLeases(handle, env, actorForHook(harness, input, env))
     return emptyVerdict(harness)
   }
 

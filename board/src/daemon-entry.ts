@@ -53,6 +53,11 @@ async function main(): Promise<number> {
     const stdin = await Bun.stdin.text()
     const fast = tryFastHook(defaultBoardDir(), harness as Harness, event, stdin)
     if (fast) {
+      if (fast.tty) {
+        try {
+          writeFileSync('/dev/tty', fast.tty)
+        } catch {}
+      }
       if (fast.stdout) process.stdout.write(fast.stdout + '\n')
       if (fast.stderr) process.stderr.write(fast.stderr + '\n')
       return fast.exitCode
