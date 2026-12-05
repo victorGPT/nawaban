@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { backup } from './backup.ts'
+import { extractBackendFlag, resolveBackend } from './backend.ts'
 import {
   claimsStoreFor,
   defaultBoardDir,
@@ -23,6 +24,8 @@ import { computePendingLine, handleHook, invalidateHcRoleCache, tryFastHook, uns
 import { okrData } from './okr.ts'
 import { formatOsc7501, type Osc7501Kind, type Osc7501State } from './osc7501.ts'
 import { noPullStates } from './pulls.ts'
+import { startRexEventWatcher } from './rex-events.ts'
+import { declareRexOrchestrator, dispatchRexWorker, retireRexWorkers, tellRexOrchestrator, type RexWorkerCli } from './rex-orchestrator.ts'
 import { boardData, projectsData, taskDetail } from './views.ts'
 import { createBoardWorkerWatchdog } from './worker-watchdog.ts'
 
@@ -115,9 +118,10 @@ function isBoardWrite(rest: string[]): boolean {
 
 export async function executeDaemonCommand(
   handle: BoardHandle,
-  args: string[],
+  rawArgs: string[],
   ctx: CommandContext,
 ): Promise<CommandResult> {
+  const { backend: backendFlag, rest: args } = extractBackendFlag(rawArgs)
   const [cmd, ...rest] = args
   const { board: b, dir } = handle
   const cwd = ctx.cwd || process.cwd()
@@ -278,6 +282,113 @@ export async function executeDaemonCommand(
       return { code, stdout: '', stderr: '' }
     }
 
+    const backend = resolveBackend({ flag: backendFlag, env })
+    if (backend === 'rex') {
+      if (cmd === 'orchestrator') {
+        const { values } = parseArgs({
+          args: rest,
+          options: { project: { type: 'string' }, host: { type: 'string' }, json: { type: 'boolean' } },
+        })
+        const project = values.project ?? findProjectByPath(dir, cwd)?.name
+        if (!project) throw new DomainError('当前目录未注册项目，先登记 repos.json 或传 --project <p>', 2)
+        const res = await declareRexOrchestrator(
+          b,
+          dir,
+          {
+            project,
+            rexBlock: env.REX_BLOCK ?? null,
+            rexHost: values.host ?? env.NAWABAN_HOST ?? env.NWR_HOST ?? null,
+            sessionId: env.ANTIGRAVITY_CONVERSATION_ID ?? env.CLAUDE_CODE_SESSION_ID ?? env.CODEX_THREAD_ID ?? null,
+          },
+          undefined,
+          env,
+        )
+        handle.cache.invalidate()
+        return {
+          code: 0,
+          stdout: fmtOut(!!values.json, res, `已声明编排者（rex）：${res.agent.data.id}${res.replaced.length ? `（已替换 ${res.replaced.join(', ')}）` : ''}`),
+          stderr: '',
+        }
+      }
+
+      if (cmd === 'dispatch') {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          allowPositionals: true,
+          options: {
+            agent: { type: 'string', default: 'claude' },
+            model: { type: 'string' },
+            effort: { type: 'string' },
+            host: { type: 'string' },
+            'remote-cwd': { type: 'string' },
+            brief: { type: 'string' },
+            check: { type: 'string', multiple: true },
+            to: { type: 'string' },
+            force: { type: 'boolean' },
+            'no-poteto': { type: 'boolean' },
+            json: { type: 'boolean' },
+          },
+        })
+        const ref = positionals[0]
+        if (!ref) throw new DomainError('用法：nawaban dispatch <KEY|#id> --backend rex [选项]', 2)
+        const res = await dispatchRexWorker(
+          b,
+          dir,
+          {
+            taskRef: ref,
+            agentCli: values.agent as RexWorkerCli,
+            model: values.model,
+            effort: values.effort,
+            host: values.host ?? null,
+            remoteCwd: values['remote-cwd'],
+            brief: values.brief,
+            checks: values.check,
+            toAgentId: values.to,
+            force: values.force,
+            noPoteto: values['no-poteto'],
+          },
+          undefined,
+          env,
+        )
+        handle.cache.invalidate()
+        return {
+          code: 0,
+          stdout: fmtOut(!!values.json, res, `已派发 ${ref} → ${res.agent.data.id} (${res.agent.data.rex_block})`),
+          stderr: '',
+        }
+      }
+
+      if (cmd === 'tell') {
+        const [ref, ...words] = rest
+        const msg = words.join(' ').trim()
+        if (!ref || !msg) throw new DomainError('用法：nawaban tell <KEY|#id> <一句回报>', 2)
+        const res = await tellRexOrchestrator(b, ref, msg, undefined, env)
+        return {
+          code: 0,
+          stdout: (res.delivered ? `回报已送达编排者 ${res.target}` : `编排者离线，回报已记入 ${ref}`) + '\n',
+          stderr: '',
+        }
+      }
+
+      if (cmd === 'retire') {
+        const { values } = parseArgs({
+          args: rest,
+          options: { project: { type: 'string' }, force: { type: 'boolean' }, json: { type: 'boolean' } },
+        })
+        const res = await retireRexWorkers(b, dir, { project: values.project, force: values.force })
+        handle.cache.invalidate()
+        return {
+          code: 0,
+          stdout: fmtOut(
+            !!values.json,
+            res,
+            `已回收 ${res.retired.length} 个 worker，保留 ${res.kept.length} 个活跃 worker${res.dirtySkipped.length ? `，跳过 ${res.dirtySkipped.length} 个含未提交改动的 worktree` : ''}`,
+          ),
+          stderr: '',
+        }
+      }
+    }
+
     throw new DomainError(`未知的 daemon 快路径命令：${cmd}`, 2)
   } catch (err) {
     const code = err instanceof DomainError ? err.code : 1
@@ -382,6 +493,7 @@ export async function attachUnixRpcServer(
       return watchdog.onEvent(ev)
     },
   })
+  const rexWatcher = startRexEventWatcher(handle.board, dir)
 
   let stopped = false
   let idleTimer: ReturnType<typeof setTimeout> | null = null
@@ -499,6 +611,7 @@ export async function attachUnixRpcServer(
     }
     watchdog.dispose()
     hcWatcher.stop()
+    rexWatcher.stop()
     try {
       server.stop(true)
     } catch {}

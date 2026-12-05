@@ -27,7 +27,9 @@ const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'read_file', 'view_file', 'g
 const SHELL_TOOLS = new Set(['Bash', 'run_command'])
 
 const INSTRUCTION_FILES = new Set(['AGENTS.md', 'CLAUDE.md'])
-const ALLOWED_PROGRAMS = new Set(['nawaban', 'vb', 'hc', 'nmem', 'cd', 'echo', 'printf', 'true', 'sleep'])
+const ALLOWED_PROGRAMS = new Set(['nawaban', 'nwr', 'vb', 'hc', 'nmem', 'cd', 'echo', 'printf', 'true', 'sleep'])
+const ALLOWED_REX = new Set(['ls', 'whoami', 'capture', 'hosts', 'window', 'block', 'session', 'client'])
+const ALLOWED_REX_WRITE_SUBS = new Set(['close', 'kill', 'new', 'rename', 'call'])
 const STDIN_FILTERS = new Set(['cat', 'head', 'tail', 'wc', 'sort', 'uniq', 'grep', 'jq'])
 const FORBIDDEN_FILTER_FLAGS = new Set(['-f', '--file', '--from-file'])
 const ALLOWED_GH = new Set([
@@ -245,6 +247,18 @@ function isSegmentAllowed(segment: string, cwd: string, proj: ProjectConfig): bo
   const base = basename(prog)
 
   if (ALLOWED_PROGRAMS.has(base)) return true
+
+  if (base === 'rex') {
+    let idx = 1
+    while (idx < tokens.length && tokens[idx]!.startsWith('-')) {
+      idx += ['-S', '-s', '-b', '-C'].includes(tokens[idx]!) ? 2 : 1
+    }
+    const sub = tokens[idx] ?? ''
+    const sub2 = tokens[idx + 1] ?? ''
+    if (!ALLOWED_REX.has(sub)) return false
+    if (ALLOWED_REX_WRITE_SUBS.has(sub2)) return false
+    return true
+  }
 
   if (STDIN_FILTERS.has(base)) {
     for (const t of tokens.slice(1)) {

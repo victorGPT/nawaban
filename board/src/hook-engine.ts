@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { resolveBackend } from './backend.ts'
 import {
   atomicWrite,
   claimTokenFor,
@@ -35,6 +36,7 @@ import {
 import { inboxLine, stillOpenLine } from './orchestrator.ts'
 import { formatOsc7501 } from './osc7501.ts'
 import { openInboxItems, pageText, webAnswers, type InboxItem, type WebAnswer } from './page.ts'
+import { declareRexOrchestrator } from './rex-orchestrator.ts'
 import { hcListTerminals, hcTerminalJson } from './terminals.ts'
 
 const execFileAsync = promisify(execFile)
@@ -67,7 +69,7 @@ export interface HookVerdict {
   tty?: string
 }
 
-const DECLARE_RE = /^\s*(?:\/nawaban:orchestrator|\$orchestrator|\$nawaban:orchestrator)\b/
+const DECLARE_RE = /^\s*(?:\/nawaban:orchestrator|\/nwr:orchestrator|\$orchestrator|\$nawaban:orchestrator)\b/
 const RENEW_INTERVAL_MS = 30 * 60 * 1000
 const ORCHESTRATOR_COMPACT_WINDOW = '250000'
 const HC_PROBE_TIMEOUT_MS = 3_000
@@ -543,9 +545,19 @@ export async function handleHook(
     const prompt = (input.prompt ?? input.lastUserInput ?? '').trim()
     const messages: string[] = []
     if (DECLARE_RE.test(prompt)) {
-      const { project, notes } = await declareOrchestratorForRepo(dir, cwd, sessionId, env)
-      if (notes.length) messages.push(notes.join('\n'))
-      messages.push(await formatLeaderBrief(handle, project, env, true))
+      const backend = resolveBackend({ env })
+      if (backend === 'rex') {
+        const root = (await gitMainRoot(cwd, env)) ?? cwd
+        const existing = findProjectByPath(dir, root)
+        const project = existing ?? registerProjectInRepos(dir, basename(root), root)
+        const res = await declareRexOrchestrator(b, dir, { project: project.name, sessionId, rexBlock: env.REX_BLOCK ?? null, rexHost: env.NAWABAN_HOST ?? env.NWR_HOST ?? null }, undefined, env)
+        messages.push(`已声明编排者（rex）：${res.agent.data.id}${res.replaced.length ? `（已替换 ${res.replaced.join(', ')}）` : ''}`)
+        messages.push(await formatLeaderBrief(handle, project, env, true))
+      } else {
+        const { project, notes } = await declareOrchestratorForRepo(dir, cwd, sessionId, env)
+        if (notes.length) messages.push(notes.join('\n'))
+        messages.push(await formatLeaderBrief(handle, project, env, true))
+      }
     } else if (proj && (await isOrchestratorSession(dir, proj, sessionId, env))) {
       if (sessionId) {
         const unseen = await unseenPageWrites(b, proj.name, dir, sessionId)

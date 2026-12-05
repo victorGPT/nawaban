@@ -26,6 +26,12 @@ var forwardedEnvKeys = []string{
 	"CLAUDE_CODE_AUTO_COMPACT_WINDOW",
 	"CLAUDE_PROJECT_DIR",
 	"HC_TERMINAL_ID",
+	"REX_BLOCK",
+	"REX_BIN",
+	"NAWABAN_BACKEND",
+	"NWR_BACKEND",
+	"NAWABAN_HOST",
+	"NWR_HOST",
 	"NAWABAN_OWNER",
 	"NAWABAN_BOARD_DIR",
 	"NAWABAN_BOARD_PORT",
@@ -104,6 +110,59 @@ var fastDaemonCommands = map[string]bool{
 	"help":    true,
 	"-h":      true,
 	"--help":  true,
+}
+
+var rexDaemonCommands = map[string]bool{
+	"orchestrator": true,
+	"dispatch":     true,
+	"tell":         true,
+	"retire":       true,
+}
+
+func isRexBackend(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--backend" && i+1 < len(args) {
+			return args[i+1] == "rex"
+		}
+		if args[i] == "--backend=rex" {
+			return true
+		}
+		if args[i] == "--backend=herdr" {
+			return false
+		}
+	}
+	if v := os.Getenv("NAWABAN_BACKEND"); v != "" {
+		return v == "rex"
+	}
+	if v := os.Getenv("NWR_BACKEND"); v != "" {
+		return v == "rex"
+	}
+	if os.Getenv("HC_TERMINAL_ID") != "" {
+		return false
+	}
+	return os.Getenv("REX_BLOCK") != ""
+}
+
+func firstCommandWord(args []string) string {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--backend" {
+			i++
+			continue
+		}
+		if len(args[i]) > 10 && args[i][:10] == "--backend=" {
+			continue
+		}
+		return args[i]
+	}
+	return ""
+}
+
+func shouldRouteToDaemon(args []string) bool {
+	cmd := firstCommandWord(args)
+	if cmd == "" || fastDaemonCommands[cmd] {
+		return true
+	}
+	return isRexBackend(args) && rexDaemonCommands[cmd]
 }
 
 func resolveNodeCli() (string, string, error) {
@@ -221,13 +280,13 @@ func shouldReadStdin(args []string) bool {
 
 func run(args []string) int {
 	if os.Getenv("BOARD_URL") != "" {
-		if len(args) > 0 && !fastDaemonCommands[args[0]] {
+		if !shouldRouteToDaemon(args) {
 			return execNodeCli(args)
 		}
 		return execCoreDirect(args)
 	}
 
-	if len(args) > 0 && !fastDaemonCommands[args[0]] {
+	if !shouldRouteToDaemon(args) {
 		return execNodeCli(args)
 	}
 

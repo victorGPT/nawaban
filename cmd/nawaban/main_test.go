@@ -37,6 +37,31 @@ func TestShouldReadStdin(t *testing.T) {
 	}
 }
 
+func TestBackendRouting(t *testing.T) {
+	t.Setenv("HC_TERMINAL_ID", "")
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("NAWABAN_BACKEND", "")
+	t.Setenv("NWR_BACKEND", "")
+
+	if shouldRouteToDaemon([]string{"dispatch", "T-1"}) {
+		t.Fatal("expected default herdr dispatch to stay on node cli")
+	}
+	if !shouldRouteToDaemon([]string{"dispatch", "T-1", "--backend", "rex"}) {
+		t.Fatal("expected --backend rex dispatch to route to daemon")
+	}
+	t.Setenv("REX_BLOCK", "block:01a24673-30f3-7426-bf44-de533c4e882a")
+	if !shouldRouteToDaemon([]string{"orchestrator"}) {
+		t.Fatal("expected REX_BLOCK orchestrator to route to daemon")
+	}
+	if shouldRouteToDaemon([]string{"dispatch", "T-1", "--backend=herdr"}) {
+		t.Fatal("expected explicit --backend=herdr to override REX_BLOCK")
+	}
+	t.Setenv("HC_TERMINAL_ID", "t1")
+	if shouldRouteToDaemon([]string{"dispatch", "T-1"}) {
+		t.Fatal("expected HC_TERMINAL_ID to win over REX_BLOCK when no explicit backend set")
+	}
+}
+
 func TestRoundTripLargePayloadAndConcurrency(t *testing.T) {
 	dir := t.TempDir()
 	sock := socketPathFor(dir)

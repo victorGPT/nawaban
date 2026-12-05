@@ -26,6 +26,7 @@ export interface ProjectConfig {
 export interface OrchHint {
   sessionId: string | null
   terminalId: string | null
+  rexBlock?: string | null
 }
 
 export interface BoardHandle {
@@ -276,9 +277,9 @@ export function readOrchHint(dir: string, project: string): OrchHint | null {
     let hint: OrchHint
     if (raw.startsWith('{')) {
       const parsed = JSON.parse(raw) as Partial<OrchHint>
-      hint = { sessionId: parsed.sessionId ?? null, terminalId: parsed.terminalId ?? null }
+      hint = { sessionId: parsed.sessionId ?? null, terminalId: parsed.terminalId ?? null, rexBlock: parsed.rexBlock ?? null }
     } else {
-      hint = { sessionId: raw, terminalId: null }
+      hint = { sessionId: raw, terminalId: null, rexBlock: null }
     }
     orchHintCache.set(file, { mtimeMs, hint })
     return hint
@@ -294,6 +295,7 @@ export function matchesOrchHint(
 ): boolean {
   if (!hint) return false
   if (env.HC_TERMINAL_ID && hint.terminalId && hint.terminalId === env.HC_TERMINAL_ID) return true
+  if (env.REX_BLOCK && hint.rexBlock && hint.rexBlock === env.REX_BLOCK) return true
   if (sessionId && hint.sessionId && hint.sessionId === sessionId) return true
   return false
 }
