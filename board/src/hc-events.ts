@@ -1,12 +1,18 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 
-export type HcEventKind = 'terminal_exited' | 'terminal_done' | 'terminal_labels_changed' | 'terminal_status_changed'
+export type HcEventKind =
+  | 'terminal_started'
+  | 'terminal_exited'
+  | 'terminal_done'
+  | 'terminal_labels_changed'
+  | 'terminal_status_changed'
 
 export interface HcEvent {
   kind: HcEventKind
   terminal: string
   role?: string | null
   state?: string
+  msg?: string
 }
 
 interface RawHcEvent {
@@ -17,10 +23,11 @@ interface RawHcEvent {
   address?: string
   id?: string
   state?: string
-  status?: { state?: string } | string | null
+  status?: { state?: string; msg?: string } | string | null
   labels?: Record<string, string | null> | null
 }
 
+const START_HINT = /(?:create|start|spawn|open)/i
 const EXIT_HINT = /(?:exit|close|kill|remove|dead|gone)/i
 const LABEL_HINT = /label/i
 const DEFAULT_DEBOUNCE_MS = 1_500
@@ -44,20 +51,24 @@ export function parseHcEventLine(line: string): HcEvent | null {
       : raw.status && typeof raw.status === 'object'
         ? raw.status.state
         : undefined
+  const msg = raw.status && typeof raw.status === 'object' ? raw.status.msg : undefined
   const state = statusState ?? raw.state
 
   if (EXIT_HINT.test(typeName) || state === 'exited' || state === 'dead' || state === 'closed') {
-    return { kind: 'terminal_exited', terminal, state }
+    return { kind: 'terminal_exited', terminal, state, msg }
+  }
+  if (START_HINT.test(typeName)) {
+    return { kind: 'terminal_started', terminal, state, msg }
   }
   if (LABEL_HINT.test(typeName) || (raw.labels && typeof raw.labels === 'object')) {
     const role = raw.labels && 'role' in raw.labels ? (raw.labels.role ?? null) : undefined
     return { kind: 'terminal_labels_changed', terminal, role }
   }
   if (state === 'done') {
-    return { kind: 'terminal_done', terminal, state }
+    return { kind: 'terminal_done', terminal, state, msg }
   }
   if (state) {
-    return { kind: 'terminal_status_changed', terminal, state }
+    return { kind: 'terminal_status_changed', terminal, state, msg }
   }
   return null
 }
@@ -65,6 +76,7 @@ export function parseHcEventLine(line: string): HcEvent | null {
 export interface HcEventCallbacks {
   onRoleInvalidated?: (terminal: string, role?: string | null) => void
   onTerminalSettled?: (event: HcEvent) => void | Promise<void>
+  onEvent?: (event: HcEvent) => void | Promise<void>
   debounceMs?: number
 }
 
@@ -85,6 +97,9 @@ export function createHcEventDispatcher(callbacks: HcEventCallbacks): HcEventDis
       if (!ev) return
       if (ev.kind === 'terminal_labels_changed' || ev.kind === 'terminal_exited') {
         callbacks.onRoleInvalidated?.(ev.terminal, ev.kind === 'terminal_exited' ? null : ev.role)
+      }
+      if (callbacks.onEvent) {
+        void callbacks.onEvent(ev)
       }
       if ((ev.kind === 'terminal_exited' || ev.kind === 'terminal_done') && callbacks.onTerminalSettled) {
         const prev = timers.get(ev.terminal)

@@ -24,6 +24,7 @@ import { okrData } from './okr.ts'
 import { formatOsc7501, type Osc7501Kind, type Osc7501State } from './osc7501.ts'
 import { noPullStates } from './pulls.ts'
 import { boardData, projectsData, taskDetail } from './views.ts'
+import { createBoardWorkerWatchdog } from './worker-watchdog.ts'
 
 const VERSION = '1.0.0'
 const DEFAULT_IDLE_MS = 10 * 60 * 1000
@@ -372,9 +373,13 @@ export async function attachUnixRpcServer(
   const idleMs =
     opts.idleMs ?? (process.env.NAWABAN_DAEMON_IDLE_MS ? Number(process.env.NAWABAN_DAEMON_IDLE_MS) : DEFAULT_IDLE_MS)
   await ensureSchemasOnce(handle.board, dir)
+  const watchdog = createBoardWorkerWatchdog(handle)
   const hcWatcher = startHcEventWatcher({
     onRoleInvalidated(terminal, role) {
       invalidateHcRoleCache(terminal, role)
+    },
+    onEvent(ev) {
+      return watchdog.onEvent(ev)
     },
   })
 
@@ -492,6 +497,7 @@ export async function attachUnixRpcServer(
       clearTimeout(idleTimer)
       idleTimer = null
     }
+    watchdog.dispose()
     hcWatcher.stop()
     try {
       server.stop(true)

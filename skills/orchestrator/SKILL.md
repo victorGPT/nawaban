@@ -10,7 +10,7 @@ disable-model-invocation: true
 - **只有状态** → 说仓库没有 `docs/agents/orchestrator.md`，照 `AGENTS.md` 干。
 - **`声明失败`，或什么都没打印** → 说没声明成，当普通会话。钩子不跑、或不在 Claude Code 里，见 [harnesses.md](harnesses.md)。
 
-省往返：独立的只读调用一次发完；等结果用一次阻塞等待或完成通知，不隔几轮反复查，也不 sleep 后再查；等回报时不查 worker 进度。
+省往返：独立只读调用一次发完；worker 进入 `working` 后由 `hc events` + OSC 7501 主动汇报完工/阻塞/退出，启动卡在信任或权限弹窗由看门狗通知，不轮询不 `sleep`。
 
 ## ticket：来了一件活，或红 KR 要人干
 
@@ -20,9 +20,9 @@ disable-model-invocation: true
 
 ## dispatch：派活、返工、重试、worker 窗口关了
 
-默认 `nawaban dispatch <票>`，一票一个新 worker，自己不持票；票上 `model=`、`effort=` label 定它的模型和 effort，`--model` 覆盖；要新 worker 知道的先记到票上。它自己接原票的分支、PR 和报告。
+派活只给条件边界与可验证结果，不规定实现过程。默认 `nawaban dispatch <票>`，一票一个新 worker，自己不持票；票上 `model=`、`effort=` 定模型和 effort，`--model` 覆盖；要新 worker 知道的先记票上。它自己接原票分支、PR 和报告。
 
-nawaban 自己的票加 `--native`：建 worktree、把票指派给新会话的身份 `cc-<会话号前 8 位>`、起 agent 并在环境里带 `BOARD_PROFILE`，worker 直接用 `vb` 领票和记事件。它不接原票的 PR 和报告，只接本地 `wt/<票>` 分支上的提交，不收 `--to`、`--name`、`--agent`；要这些就不加。它派出的 worker 收尾跑 `nawaban merge <PR> --native`：五道闸和旧版一样，合后用原生 `vb tasks complete` 关票，`--dry-run` 只判闸不合。
+nawaban 票加 `--native`：建 worktree、指派给 `cc-<会话号前 8 位>`、带 `BOARD_PROFILE`，worker 直接用 `vb` 领票记事件；不接原票 PR/报告，只接本地 `wt/<票>` 提交，不收 `--to`/`--name`/`--agent`。收尾跑 `nawaban merge <PR> --native`，合后原生 `vb tasks complete`，`--dry-run` 只判闸不合。
 
 - 上一个还持票 → 让它停手，跑 dispatch 打印的 `release`。
 - 它有搬不动的未提交改动或在跑的进程 → 只有这时 `--to <终端>` 续用。
