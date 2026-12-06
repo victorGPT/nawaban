@@ -9,7 +9,7 @@ vb reply <id> --as <身份> '{"kind":"pr|commit|artifact|adr","ref":"<url>"}' --
 ```
 
 - `ask`：`vb tasks block <id> "<决定>" --kind awaiting_approval --as <身份>` + `--schema nawaban-ask@1`（字段同 [ask](../orchestrator/SKILL.md#不可逆红线与-ask)，无 `ticket`）。
-- `wait`：`vb tasks block <id> "<问题>" --kind needs_input --as <身份>` + `vb reply <id> --as <身份> -- "等你：<问题>"`。
+- `wait`：只等执行方拿不到的事实、授权或人工动手，不拿可逆方案取舍来问；`vb tasks block <id> "<问题>" --kind needs_input --as <身份>` + `vb reply <id> --as <身份> -- "等你：<问题>"`。
 - `resolve`：`vb reply <id> '{"words":"<结论>"}' --schema nawaban-resolve@1`；`wait` 票先 `vb tasks assign <id> <原持票身份>`，再 `vb tasks unblock <id>`。
 
 ## 作废

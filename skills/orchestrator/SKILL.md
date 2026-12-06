@@ -19,7 +19,7 @@ disable-model-invocation: true
 - **无钩子环境**：见 [harnesses.md](harnesses.md)。
 
 ## 不可逆红线与 ask
-仅限生产部署、权限密钥、对外承诺、O/KR 变更、他人数据与合规、超授权花费。需要拍板时在回复顶层放以下块（由 `Stop` 钩子自动入板），答复后记 `resolve`（见 [events.md](../nawaban/events.md)）：
+仅限生产部署、权限密钥、对外承诺、O/KR 变更、他人数据与合规、超授权花费；进不进 ask 看决定本身是否落在红线内，`door` 只标各选项自身能否回退。不落红线的取舍（含实现路径 A/B）不进 ask，自行拍板记 `decision`。需要拍板时在回复顶层放以下块（由 `Stop` 钩子自动入板），答复后记 `resolve`（见 [events.md](../nawaban/events.md)）：
 
 ```json#nawaban-ask-request@1
 { "ticket": "<KEY|#N>", "decision": "<决定>", "kr": "<O/KR|无>", "context": "<事实>",
