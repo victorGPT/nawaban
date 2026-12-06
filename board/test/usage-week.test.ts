@@ -100,9 +100,9 @@ it('a native verb leaves one count line with its exit code, and the code it exit
   const dir = await mkdtemp(join(tmpdir(), 'nawaban-usage-native-'))
   const cli = new URL('../src/cli.ts', import.meta.url).pathname
   const code = await new Promise<number>((resolve) =>
-    execFile('node', [cli, 'merge', '--native'], { env: { ...process.env, NAWABAN_BOARD_DIR: dir } }, (error) => resolve(error ? Number(error.code) : 0)),
+    execFile('node', [cli, 'dispatch', '--native'], { env: { ...process.env, NAWABAN_BOARD_DIR: dir } }, (error) => resolve(error ? Number(error.code) : 0)),
   )
   expect(code).toBe(2)
   const [line] = (await readFile(join(dir, 'counts.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l))
-  expect(line).toMatchObject({ native: 'merge', exit: 2 })
+  expect(line).toMatchObject({ native: 'dispatch', exit: 2 })
 })

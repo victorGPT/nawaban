@@ -3,18 +3,17 @@ import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
-import { board, type MessageView } from '@vercel/board'
+import { block, board, type MessageView } from '@vercel/board'
 import { accountElseNull } from './github-account.ts'
 import { assigneesOf } from './github-push.ts'
 import { ticketOfTheWorktreeNamed } from './dispatch.ts'
 import { typedInTheBoxOf } from './input-box.ts'
 import { ignoredFilesNotMadeAgainElseNullUnread, named } from './keep-files.ts'
-import { closedWithItsLinkElseWhyNot } from './native-merge.ts'
 import { RETIRE_OFF_FILE, retiringByItselfIsOff } from './owed.ts'
 import { reposReadOnEveryUseSoEditsNeedNoRestart } from './repos.ts'
 import { answer, EXIT, Refused, upstreamAnswer, type Said } from './said.ts'
 import { lastDispatchOf, liveTerminalsElseNullUnread, SITTING_AT_THE_PROMPT, terminalOf, workerProfileOf, type Terminal } from './terminals.ts'
-import { all, everyReplyOf, key, live, profile } from './tasks.ts'
+import { all, closeDone, everyReplyOf, forgetTheClaimOf, key, live, profile, resolve } from './tasks.ts'
 import { boardDirAsConfiguredWhenAsked, mainCheckoutRealPathOf, stdoutOrNullOnFailure } from './host.ts'
 
 const exec = promisify(execFile)
@@ -28,6 +27,18 @@ const NOT_AN_ANCESTOR = 1
 
 type Worktree = { root: string; path: string; name: string }
 type MergedPullRequest = { number: number; url: string; headRefOid: string }
+
+async function closedWithItsLinkElseWhyNot(task: MessageView, pr: Pick<MergedPullRequest, 'number' | 'url'>): Promise<string | null> {
+  try {
+    const linked = (await everyReplyOf(task.id)).some((r) => r.blocks.some((b) => b.schema === 'nawaban-link' && (b.data as { ref?: string }).ref === pr.url))
+    if (!linked) await board().as(profile()).reply(task.id, block('nawaban-link@1', { kind: 'pr', ref: pr.url }))
+    if ((await resolve(task.id)).task?.state === 'completed') await forgetTheClaimOf(task.id)
+    else await closeDone(task.id, `PR #${pr.number}`)
+    return null
+  } catch (error) {
+    return `关票失败：${String((error as { stderr?: string }).stderr || (error as Error).message).trim()}`
+  }
+}
 type Looked = { worktree: string; ticket: string | null; retired?: string; kept?: string; closed?: string }
 type Round = { principal: string }
 

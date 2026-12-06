@@ -201,27 +201,15 @@ const COMMANDS: Record<string, Command> = {
     flags: [
       ['--brief <文本>', '票正文之外的话；不带票时是目标和范围，必填'],
       ['--accept <文本>', '怎样算做完；只给不带票的，必填，带票的写在票正文'],
-      ['--check <命令>', '只放 CI 覆盖不到的东西（端到端探针、对真环境的只读核查），代码票不放 vitest；可多次；记到票上，merge 前用看板的 tasks run 跑，全过才合'],
       ['--name <名>', 'worker 名；不带票时必填，什么都不记'],
       ['--agent claude|codex|agy', '默认 claude'],
       ['--model <模型>', 'claude 默认 opus'],
       ['--no-poteto', '显式关闭 pstack poteto-mode 注入'],
       ['--to <终端>', '续用这个终端里在跑的 worker，只在它有搬不动的未提交改动或在跑的进程时用：它空着就叫它现在领，否则做完手上那张自己领'],
-      ['--native', '新派法，先只派 nawaban 的票：worker 带 BOARD_PROFILE 直接用 vb 领票；只收 --brief、--check、--model'],
+      ['--native', '新派法，先只派 nawaban 的票：worker 带 BOARD_PROFILE 直接用 vb 领票；只收 --brief、--model'],
       ['--json', '输出 JSON'],
     ],
     run: async (rest) => (rest.includes('--native') ? countedNative('dispatch', (await import('./native-dispatch.ts')).dispatchNatively(rest.filter((word) => word !== '--native'))) : (await import('./dispatch.ts')).dispatch(rest)),
-  },
-  merge: {
-    group: '派',
-    usage: 'merge <PR>',
-    about: '合并 PR，关票；worker 由巡检收',
-    flags: [
-      ['--native', '新合并，先和旧的并行：五道闸照旧，合后 vb tasks complete 关票'],
-      ['--dry-run', '只和 --native 用：判闸、说会走哪条路，不合、不写票'],
-      ['--json', '输出 JSON'],
-    ],
-    run: async (rest) => (rest.includes('--native') ? countedNative(rest.includes('--dry-run') ? 'merge --dry-run' : 'merge', (await import('./native-merge.ts')).mergeNatively(rest.filter((word) => word !== '--native'))) : (await import('./merge.ts')).merge(rest)),
   },
   retire: {
     group: '少用',

@@ -21,6 +21,6 @@ def test_every_everyday_verb_is_registered_in_glossary():
             if line.startswith("_Current identifiers_:"):
                 registered.update(w.split()[0] for w in re.findall(r"`([^`\n]+)`", line))
     verbs = everyday_verbs()
-    assert verbs == {"okr", "dispatch", "merge"}
+    assert verbs == {"okr", "dispatch"}
     missing = sorted(verbs - registered)
     assert not missing, "CLI verbs missing from GLOSSARY.md: " + ", ".join(missing)

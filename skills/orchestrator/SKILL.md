@@ -13,8 +13,8 @@ disable-model-invocation: true
 
 ## CLI 契约
 - **建票**：照 [nawaban](../nawaban/SKILL.md) 用 `vb tasks create`（不认领）。
-- **派活**：`nawaban dispatch <票>`（可选 `--model`、`--check '<命令>'`、`--to <终端>`、`--native`）。
-- **合入与回收**：优先 `scripts/merge.sh`，否则 `nawaban merge <PR>`；急收 `nawaban retire --yes`。
+- **派活**：`nawaban dispatch <票>`（可选 `--model`、`--to <终端>`、`--native`）。
+- **合入与回收**：按各仓库自己的合并方式（`scripts/merge.sh` 或 `gh pr merge`）合入后关票；急收 `nawaban retire --yes`。
 - **汇报 / 收件箱**：`nawaban okr`、`nawaban status --project <p>`；收件箱处理完跑 `vb label <id> inbox=done --if inbox=open`。
 - **无钩子环境**：见 [harnesses.md](harnesses.md)。
 

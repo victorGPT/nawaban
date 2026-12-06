@@ -77,7 +77,8 @@ it('starts the worker under a fresh session whose profile alone may claim the ti
   expect(as).toBe(`cc-${session!.slice(0, 8)}`)
   expect(r.hc).not.toContain('BOARD_TOKEN')
   expect(r.hc).toContain(`vb tasks claim ${id} --lease 1h`)
-  expect(r.hc).toContain('跑 nawaban merge <PR 号> --native：')
+  expect(r.hc).toContain('scripts/merge.sh 或 gh pr merge')
+  expect(r.hc).not.toContain('nawaban merge')
   expect(r.stdout).toBe(`✓ 派出 N-GO → hc t99 · ${tmp}/repo-n-go · 指派给 ${as} · 回报给 torch\n`)
   expect((await git(join(tmp, 'repo-n-go'), 'branch', '--show-current')).stdout.trim()).toBe('wt/n-go')
 

@@ -146,7 +146,8 @@ it('starts the worker in its own worktree, briefed to report to the orchestrator
   expect(run).toContain(`--name d-go --cwd ${join(tmp, 'repo-d-go')} env NAWABAN_BOARD_DIR=${join(tmp, 'board')} BOARD_URL=${url} CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n D-GO D-GO --model opus`)
   expect(run).toContain(`nawaban tell D-GO "完成 PR #<号>"`)
   expect(run).toContain(`nawaban tell D-GO "受阻（<决定|确认|动手|其他>），详情在票上"`)
-  expect(run).toContain('nawaban merge <PR 号>')
+  expect(run).toContain('gh pr merge')
+  expect(run).not.toContain('nawaban merge')
   expect(run).toContain('独立的只读调用一次发完')
   expect(run).toContain('不隔几轮反复查同一状态，也不 sleep 后再查')
   expect(run).toContain('先看清一条命令返回的字段再批量写')
@@ -604,21 +605,6 @@ it('refuses to tell about a ticket that does not exist', async () => {
 })
 
 
-it('records the checks on the ticket for merge to run, and puts them in the brief', async () => {
-  const id = await newTask('D-CHK')
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-CHK', '--brief', 'b', '--check', 'pnpm test', '--check', "grep -q 'x' f"], { HC_ORCH: 'to1' })
-  expect([r.code, r.stderr]).toEqual([0, ''])
-  expect(r.hc).toContain("  grep -q 'x' f")
-  expect((await replies(id)).map((m) => m.text)).toContain('验收检查：["pnpm test","grep -q \'x\' f"]')
-})
-
-it('refuses --check without a ticket to record it on, and starts nothing', async () => {
-  const r = await dispatchInTheRepositoryAsWindowAaaa1111(['--name', 'chk-none', '--brief', 'b', '--accept', 'a', '--check', 'true'], { HC_ORCH: 'to1' })
-  expect(r.code).toBe(2)
-  expect(r.hc).not.toMatch(/^run/m)
-})
-
-
 async function worktreeChanging(name: string, file: string, committed = true) {
   const worktree = join(tmp, `held-${name}`)
   await git(repo, 'worktree', 'add', '-q', '-b', `held/${name}`, worktree, 'origin/main')
@@ -987,19 +973,18 @@ async function roubaoCarriesItsOwnMergeScript() {
   await writeFile(join(tmp, 'board', 'repos.json'), JSON.stringify({ nawaban: repo, roubao }))
 }
 
-it('briefs a ticket of a repository with scripts/merge.sh to merge with it, and one of a repository without to nawaban merge', async () => {
+it('briefs a ticket of a repository with scripts/merge.sh to merge with it, and one of a repository without to gh pr merge', async () => {
   await roubaoCarriesItsOwnMergeScript()
   await team.as(null).tasks.create('roubao', { id: 'D-ROUBAO', text: `D-ROUBAO\n\n${CRITERIA}`, labels: { key: 'D-ROUBAO' } })
   await newTask('D-NAWABAN')
-  const dispatched = async (key: string) => (await dispatchInTheRepositoryAsWindowAaaa1111([key, '--brief', 'b', '--check', 'true'], { HC_ORCH: 'to1' })).hc
+  const dispatched = async (key: string) => (await dispatchInTheRepositoryAsWindowAaaa1111([key, '--brief', 'b'], { HC_ORCH: 'to1' })).hc
   const inRoubao = await dispatched('D-ROUBAO')
   expect(inRoubao).toContain('跑 scripts/merge.sh <PR 号>')
   expect(inRoubao).toContain('nawaban close D-ROUBAO --done')
-  expect(inRoubao).not.toContain('跑 nawaban merge')
-  expect(inRoubao).not.toContain('nawaban merge 合并前')
+  expect(inRoubao).not.toContain('nawaban merge')
   const inNawaban = await dispatched('D-NAWABAN')
-  expect(inNawaban).toContain('跑 nawaban merge <PR 号>')
-  expect(inNawaban).toContain('nawaban merge 合并前')
+  expect(inNawaban).toContain('gh pr merge')
+  expect(inNawaban).not.toContain('nawaban merge')
   expect(inNawaban).not.toContain('merge.sh')
 })
 

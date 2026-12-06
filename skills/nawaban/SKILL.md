@@ -17,4 +17,4 @@ description: "nawaban 本地看板 CLI 契约：领票、记事件、合并与�
 - **认领 / 交还**：`vb tasks claim <id> --as <身份> --lease 1h`（每 30m 自动续租）+ `vb label <id> terminal=<hc 终端>`；交还 `vb tasks release <id> --as <身份>`
 - **事件 / 作废 / GitHub 同步仓**：见 [events.md](events.md)
 - **状态（OSC 7501）**：钩子自动发 `working`/`done`/`blocked`，显式切换 `nawaban osc <working|done|blocked> --msg "<摘要>"`
-- **派活 / 回报 / 合并 / OKR**：`nawaban dispatch <票>`、`nawaban tell <票> "<一行>"`、`nawaban merge <PR>`（或 `scripts/merge.sh`；手合后 `vb tasks complete <id> --as <身份>`）、`nawaban okr`
+- **派活 / 回报 / 关票 / OKR**：`nawaban dispatch <票>`、`nawaban tell <票> "<一行>"`、PR 按仓库流程（`scripts/merge.sh` 或 `gh pr merge`）合完后 `vb tasks complete <id> --as <身份>`、`nawaban okr`
