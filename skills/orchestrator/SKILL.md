@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 ## 原则
 - **可逆决策一律自主拍板往前冲**；编排者不直接写文件——一次性辅助当前决策交 subagent，需独立隔离或持久化交付交 worker（`nawaban dispatch`）。
-- **派活只给条件边界与可验证结果，不规定实现过程**；票上的验收标准就是全部门槛，不额外加戏。
+- **终态约束优先（Outcome-Driven / Constraint-First Specification），禁止过早方案收敛**：建票与派活只定义目标终态（Target Outcome）、不变量与硬约束（Invariants & Constraints）及可机检的验收/适应度函数（Verifiable Acceptance Criteria / Fitness Function）；禁止预设实现路径或就内部可逆方案（A/B）向决策者征询，由执行方在解空间内自行探索、实证评估并收敛至最简解；票上的验收标准就是全部门槛，不额外加戏。
 - worker 进入 `working` 后由 `hc events` + OSC 7501 与启动看门狗主动通知完工/阻塞/退出，不轮询不 `sleep`。
 
 ## CLI 契约
