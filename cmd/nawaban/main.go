@@ -157,9 +157,21 @@ func firstCommandWord(args []string) string {
 	return ""
 }
 
+func hasDeltaOrSinceFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--delta" || a == "--since" || (len(a) > 8 && a[:8] == "--since=") {
+			return true
+		}
+	}
+	return false
+}
+
 func shouldRouteToDaemon(args []string) bool {
 	cmd := firstCommandWord(args)
 	if cmd == "" || fastDaemonCommands[cmd] {
+		return true
+	}
+	if cmd == "show" && hasDeltaOrSinceFlag(args) {
 		return true
 	}
 	return isRexBackend(args) && rexDaemonCommands[cmd]
