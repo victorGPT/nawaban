@@ -12,7 +12,7 @@ description: "nawaban 本地看板 CLI 契约：领票、记事件、合并与�
 ## CLI 契约
 读写票用 `vb`（无 `vb` 用 `nawaban board`）；`<id>` 取 `vb tasks --state all --label key=<KEY>` 行首 `#<id>`，`<身份>` 为 `cc-`/`cx-`/`agy-` + 会话前 8 位（其他设 `NAWABAN_OWNER`）。
 
-- **查票**：`vb tasks <项目> --state ready`、`vb read <id>`
+- **查票 / 增量续读**：`vb tasks <项目> --state ready`、`vb read <id>`；长票续读用 `nawaban show <票> --delta`（仅吐游标后的新增事件，省上下文）
 - **建票**：`vb tasks create <项目> - --label key=<KEY> --label priority=P0|P1|P2 --idempotency-key <KEY> < <文件>`（子票加 `--label parent=<KEY>`、`--needs <id>`）
 - **认领 / 交还**：`vb tasks claim <id> --as <身份> --lease 1h`（每 30m 自动续租）+ `vb label <id> terminal=<hc 终端>`；交还 `vb tasks release <id> --as <身份>`
 - **事件 / 作废 / GitHub 同步仓**：见 [events.md](events.md)

@@ -13,6 +13,7 @@ import { INBOX_DONE, markInboxItemTurnedInto, openInboxItem } from './page.ts'
 import { EVENTS_THAT_END_A_CLAIM } from './views.ts'
 import { refuseAClaimGithubAssignedToSomeoneElse, sayOnGithubToo, wantStateOnGithubToo } from './github-push.ts'
 import { boardDirAsConfiguredWhenAsked } from './host.ts'
+import { readTaskDelta } from './cursor.ts'
 
 const LEASE = '1h'
 const PAGE = 500
@@ -179,10 +180,27 @@ export async function everyReplyOf(id: string): Promise<MessageView[]> {
 }
 
 const show: Alias = async (argv) => {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { all: { type: 'boolean' }, json: { type: 'boolean' } } })
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { all: { type: 'boolean' }, delta: { type: 'boolean' }, since: { type: 'string' }, json: { type: 'boolean' } },
+  })
   const [ref] = positionals
-  if (!ref || positionals.length !== 1) throw new Refused('用法：nawaban show <票>', 2)
-  await shown(!!values.json)(['read', (await found(ref)).id, '--limit', String(REPLIES_PAGE)])
+  if (!ref || positionals.length !== 1) throw new Refused('用法：nawaban show <票> [--delta | --since <回复ID>]', 2)
+  const task = await found(ref)
+  if (values.delta || values.since) {
+    const res = await readTaskDelta(personOwningEveryTaskTheirProfilesMade(), boardDirAsConfiguredWhenAsked(), profile(), task, {
+      delta: !!values.delta,
+      since: values.since,
+    })
+    process.stdout.write(
+      values.json
+        ? JSON.stringify({ task: res.task, replies: res.replies, since: res.since, cursor: res.cursor, incremental: res.incremental }, null, 2) + '\n'
+        : res.text + '\n',
+    )
+    return
+  }
+  await shown(!!values.json)(['read', task.id, '--limit', String(REPLIES_PAGE)])
 }
 
 const terminal = () => (process.env.CLAUDE_CODE_SESSION_ID ? process.env.HC_TERMINAL_ID : undefined)

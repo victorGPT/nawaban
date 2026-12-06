@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { backup } from './backup.ts'
 import { extractBackendFlag, resolveBackend } from './backend.ts'
+import { readTaskDelta } from './cursor.ts'
 import {
   claimsStoreFor,
   defaultBoardDir,
@@ -14,6 +15,7 @@ import {
   listProjectsCached,
   openLocalBoard,
   profile,
+  resolveTask,
   socketPathFor,
   taskKey,
   taskTitle,
@@ -182,6 +184,31 @@ export async function executeDaemonCommand(
         app: values.app,
       })
       return { code: 0, stdout: '', stderr: '', tty: seq }
+    }
+
+    if (cmd === 'show' && (rest.includes('--delta') || rest.some((a) => a === '--since' || a.startsWith('--since=')))) {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          all: { type: 'boolean' },
+          delta: { type: 'boolean' },
+          since: { type: 'string' },
+          json: { type: 'boolean' },
+        },
+      })
+      const ref = positionals[0]
+      if (!ref || positionals.length !== 1) throw new DomainError('用法：nawaban show <票> [--delta | --since <回复ID>] [--json]', 2)
+      const task = await resolveTask(b, ref)
+      const res = await readTaskDelta(b, dir, profile(env), task, { delta: !!values.delta, since: values.since })
+      if (values.json) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ task: res.task, replies: res.replies, since: res.since, cursor: res.cursor, incremental: res.incremental }, null, 2) + '\n',
+          stderr: '',
+        }
+      }
+      return { code: 0, stdout: res.text + '\n', stderr: '' }
     }
 
     if (cmd === 'board') {
