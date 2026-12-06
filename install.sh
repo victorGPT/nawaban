@@ -40,6 +40,14 @@ install_the_claude_code_plugin() {
   claude plugin install nawaban@nawaban >/dev/null
 }
 
+install_the_agy_plugin() {
+  command -v agy >/dev/null || return 0
+  say "装 Antigravity 插件 nawaban（没装 agy 就跳过）"
+  agy plugin uninstall nawaban-rex >/dev/null 2>&1 || true
+  agy plugin uninstall nawaban >/dev/null 2>&1 || true
+  agy plugin install "$plugin" >/dev/null
+}
+
 write_the_nawaban_command() {
   say "链接 $bin_dir/nawaban -> $plugin/dist/nawaban"
   mkdir -p "$bin_dir"
@@ -123,6 +131,7 @@ start_the_board_service() {
 require_prerequisites
 install_dependencies_and_build_the_page
 install_the_claude_code_plugin
+install_the_agy_plugin
 write_the_nawaban_command
 write_the_vb_command
 install_the_herdr_mod
