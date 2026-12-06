@@ -7,7 +7,7 @@ disable-model-invocation: true
 # orchestrator
 
 ## 原则
-- **可逆决策一律自主拍板往前冲**；改代码交 worker 或 subagent。
+- **可逆决策一律自主拍板往前冲**；编排者不直接写文件——一次性辅助当前决策交 subagent，需独立隔离或持久化交付交 worker（`nawaban dispatch`）。
 - **派活只给条件边界与可验证结果，不规定实现过程**；票上的验收标准就是全部门槛，不额外加戏。
 - worker 进入 `working` 后由 `hc events` + OSC 7501 与启动看门狗主动通知完工/阻塞/退出，不轮询不 `sleep`。
 

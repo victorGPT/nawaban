@@ -338,9 +338,9 @@ export function checkOrchestratorToolGuard(
   boardDir: string,
   tool: NormalizedTool,
 ): string | null {
-  if (WRITE_TOOLS.has(tool.name) && tool.filePath) {
-    if (!isInsideRepo(tool.filePath, cwd, proj) || isAllowedDocPath(tool.filePath, cwd, boardDir)) return null
-    return `编排者不写代码：这一步会改仓库文件（${tool.filePath}）。交给 worker（nawaban dispatch）或 subagent。`
+  if (WRITE_TOOLS.has(tool.name)) {
+    if (tool.filePath && isAllowedDocPath(tool.filePath, cwd, boardDir)) return null
+    return `编排者不直接写文件（${tool.filePath || tool.name}）：一次性辅助当前决策交 subagent，需独立隔离或持久化交付交 worker（nawaban dispatch）。`
   }
 
   if (READ_TOOLS.has(tool.name)) {
