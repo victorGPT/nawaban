@@ -51,7 +51,6 @@ async function ensureRexSchemas(b: Board, dir?: string): Promise<void> {
   await Promise.all([
     b.createSchema({ name: 'nwr-agent', version: 1, description: 'Rex orchestrator or worker registration.', schema: { type: 'object', required: ['id', 'project', 'role'] } }).catch(() => {}),
     b.createSchema({ name: 'nwr-dispatch', version: 1, description: 'Rex worker dispatch record.', schema: { type: 'object', required: ['worker', 'orchestrator'] } }).catch(() => {}),
-    b.createSchema({ name: 'nwr-checks', version: 1, description: 'Custom merge checks.', schema: { type: 'object', required: ['checks'] } }).catch(() => {}),
   ])
 }
 
@@ -248,7 +247,6 @@ export interface RexDispatchOpts {
   host?: string | null
   remoteCwd?: string
   brief?: string
-  checks?: string[]
   toAgentId?: string
   force?: boolean
   noPoteto?: boolean
@@ -281,10 +279,6 @@ export async function dispatchRexWorker(
   const title = taskTitle(task)
   const actor = b.as(profile(env))
   await ensureRexSchemas(b, dir)
-
-  if (opts.checks?.length) {
-    await actor.reply(task.id, block('nwr-checks@1', { checks: opts.checks }))
-  }
 
   if (opts.toAgentId) {
     const existing = liveWorkers.find((a) => a.data.id === opts.toAgentId || a.data.rex_block === opts.toAgentId)

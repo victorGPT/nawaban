@@ -56,7 +56,6 @@ export const DAEMON_HELP = `nawaban — 基于 @vercel/board 的 Herdr 极速编
   nawaban board <vb子命令...>
   nawaban json <projects|db|board|task|okr> [选项]
   nawaban dispatch [<票>] [选项]
-  nawaban merge <PR> [选项]
   nawaban retire [终端]... [选项]
   nawaban tell <票> <一句>
   nawaban okr [--json]
@@ -322,7 +321,6 @@ export async function executeDaemonCommand(
             host: { type: 'string' },
             'remote-cwd': { type: 'string' },
             brief: { type: 'string' },
-            check: { type: 'string', multiple: true },
             to: { type: 'string' },
             force: { type: 'boolean' },
             'no-poteto': { type: 'boolean' },
@@ -342,7 +340,6 @@ export async function executeDaemonCommand(
             host: values.host ?? null,
             remoteCwd: values['remote-cwd'],
             brief: values.brief,
-            checks: values.check,
             toAgentId: values.to,
             force: values.force,
             noPoteto: values['no-poteto'],

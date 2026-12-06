@@ -17,7 +17,7 @@ const SESSION = 'aaaa1111-0000-0000-0000-000000000000'
 const NOTHING_LISTENS_HERE = 'http://127.0.0.1:9/api/board'
 const HELP_LINES_AT_MOST = 24
 const HELP_COLUMNS_AT_MOST = 80
-const EVERYDAY_VERBS = ['okr', 'dispatch', 'merge', 'status', 'show', 'list', 'create', 'claim', 'event', 'close', 'block']
+const EVERYDAY_VERBS = ['okr', 'dispatch', 'status', 'show', 'list', 'create', 'claim', 'event', 'close', 'block']
 const EVERY_STEP_STARTS_A_NODE = { timeout: 60_000 }
 const MINUTES_A_ONE_HOUR_RENEWAL_ADDS_PAST_A_TEN_MINUTE_LEASE = 40
 let team: ReturnType<typeof board>
