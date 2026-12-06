@@ -101,7 +101,17 @@ const COMMANDS: Record<string, Command> = {
     ],
     run: async (rest) => (await import('./orchestrator.ts')).status(rest, await team(), DIR),
   },
-  show: { group: '换原生', usage: 'show <票>', about: '一张票和它的全部事件', flags: [['--json', '输出 JSON']], run: taskVerb('show') },
+  show: {
+    group: '换原生',
+    usage: 'show <票>',
+    about: '一张票和它的事件（--delta 仅读自上次以来的新增增量）',
+    flags: [
+      ['--delta', '按当前身份记游标，续读只吐新增事件，省上下文 token'],
+      ['--since <回复ID>', '只读该回复之后的新增事件'],
+      ['--json', '输出 JSON'],
+    ],
+    run: taskVerb('show'),
+  },
   list: {
     group: '换原生',
     usage: 'list',
