@@ -179,7 +179,7 @@ it('refuses tasks fail, role-label tampering, orchestrator code edits, and retir
     { cwd: repo, env: baseEnv },
   )
   expect(editVerdict?.exitCode).toBe(2)
-  expect(editVerdict?.stderr).toContain('编排者不写代码')
+  expect(editVerdict?.stderr).toContain('编排者不直接写文件')
 
   const agyEdit = tryFastHook(
     boardDir,

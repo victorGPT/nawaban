@@ -104,7 +104,10 @@ it('validates global guards, orchestrator allowlist, retiring terminals, and ask
 
   const proj = { name: 'demo', path: repo }
   expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Write', filePath: join(repo, 'CLAUDE.md'), command: '' })).toBeNull()
-  expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Write', filePath: join(repo, 'src/index.ts'), command: '' })).toContain('编排者不写代码')
+  expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Write', filePath: join(dir, 'state.json'), command: '' })).toBeNull()
+  expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Write', filePath: join(repo, 'src/index.ts'), command: '' })).toContain('编排者不直接写文件')
+  expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'write_file', filePath: '/tmp/wireframe.html', command: '' })).toContain('编排者不直接写文件')
+  expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'write_file', filePath: '/tmp/notes.txt', command: '' })).toContain('编排者不直接写文件')
   expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Bash', filePath: '', command: 'git status && nawaban status' })).toBeNull()
   expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Bash', filePath: '', command: 'echo "<<EOF"\nrm -rf src' })).toContain('禁止直接跑')
   expect(checkOrchestratorToolGuard(proj, repo, dir, { name: 'Bash', filePath: '', command: '/tmp/scripts/merge.sh 1' })).toContain('禁止直接跑')
