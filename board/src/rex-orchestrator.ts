@@ -129,7 +129,7 @@ export function buildRexWorkerCommand(
   const workerMd = opts.pstackWorkerMd ?? null
   const effectiveBrief =
     usePoteto && cli === 'claude'
-      ? `/pstack:poteto-mode ${workerMd ? `Read ${workerMd} before anything else.\n` : ''}${brief}`
+      ? `/poteto-mode ${workerMd ? `Read ${workerMd} before anything else.\n` : ''}${brief}`
       : usePoteto && workerMd
         ? `Read ${workerMd} before anything else.\n${brief}`
         : brief

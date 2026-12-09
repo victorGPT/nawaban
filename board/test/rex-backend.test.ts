@@ -55,7 +55,7 @@ it('builds local and remote (-S) rex spawn args and poteto-mode worker commands'
   expect(remoteArgs.at(-1)).toContain("cd -- '/srv/repo' && exec 'codex' 'hi'")
 
   const cc = buildRexWorkerCommand('claude', 'do work', { pstackWorkerMd: '/p/worker.md' })
-  expect(cc.at(-1)).toBe('/pstack:poteto-mode Read /p/worker.md before anything else.\ndo work')
+  expect(cc.at(-1)).toBe('/poteto-mode Read /p/worker.md before anything else.\ndo work')
 
   const cx = buildRexWorkerCommand('codex', 'do work', { pstackWorkerMd: '/p/worker.md' })
   expect(cx.at(-1)).toBe('Read /p/worker.md before anything else.\ndo work')
@@ -108,7 +108,7 @@ it('runs full Rex orchestrator -> dispatch (local & -S remote) -> tell -> events
   const { task: t1 } = await handle.board.tasks.create('demo', { text: '本地任务\n\n## Acceptance criteria\n- pass', labels: { key: 'RX-1' } })
   const d1 = await dispatchRexWorker(handle.board, dir, { taskRef: 'RX-1', agentCli: 'claude', pstackWorkerMd: '/p/worker.md' }, mockRex)
   expect(d1.agent.data.rex_block).toBe('block:w-1')
-  expect(spawns[0]!.cmd.at(-1)).toContain('/pstack:poteto-mode Read /p/worker.md before anything else.')
+  expect(spawns[0]!.cmd.at(-1)).toContain('/poteto-mode Read /p/worker.md before anything else.')
 
   await handle.board.tasks.create('demo', { text: '跨机任务\n\n## Acceptance criteria\n- pass', labels: { key: 'RX-2' } })
   const d2 = await dispatchRexWorker(
