@@ -298,7 +298,7 @@ it('names a board-tracked worker by its title and task id from the start', async
   await team.as(null).tasks.create('nawaban', { id: 'D-NAMED', text: `perf(api): 主模型窗口按实测调大\n\n${CRITERIA}`, labels: { key: 'D-NAMED' } })
   const r = await dispatchInTheRepositoryAsWindowAaaa1111(['D-NAMED', '--brief', 'b'], { HC_ORCH: 'to1' })
   expect(r.code).toBe(0)
-  expect(r.hc).toContain('claude -n api | 主模型窗口按实测调大 D-NAMED --model opus /pstack:poteto-mode')
+  expect(r.hc).toContain('claude -n api | 主模型窗口按实测调大 D-NAMED --model opus /poteto-mode')
 })
 
 it('removes the worktree and records nothing when hc run fails', async () => {
@@ -315,7 +315,7 @@ it('dispatches with no task, under --name, and records nothing', async () => {
   const r = await dispatchInTheRepositoryAsWindowAaaa1111(['--name', 'retro', '--brief', 'nightly retro', '--accept', 'a retro'], { HC_ORCH: 'to1' })
   expect(r.stderr).toBe('')
   expect(r.code).toBe(0)
-  expect(r.hc).toMatch(/\/pstack:poteto-mode Read .+\n任务：retro\n/)
+  expect(r.hc).toMatch(/\/poteto-mode Read .+\n任务：retro\n/)
   expect(r.hc).toContain('hc send to1 "回报：retro 完成')
   expect(r.hc).not.toContain('跑 nawaban merge')
   expect(r.hc).toContain('按仓库文档（如 docs/agents/review.md）的合并方式合')
@@ -323,8 +323,8 @@ it('dispatches with no task, under --name, and records nothing', async () => {
 })
 
 it.each([
-  { agent: [], model: [], starts: 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n row-default --model opus /pstack:poteto-mode 任务：row-default\n' },
-  { agent: ['--agent', 'claude'], model: ['--model', 'sonnet'], starts: 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n row-claude --model sonnet /pstack:poteto-mode 任务：row-claude\n' },
+  { agent: [], model: [], starts: 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n row-default --model opus /poteto-mode 任务：row-default\n' },
+  { agent: ['--agent', 'claude'], model: ['--model', 'sonnet'], starts: 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude -n row-claude --model sonnet /poteto-mode 任务：row-claude\n' },
   { agent: ['--agent', 'codex'], model: [], starts: 'codex 任务：row-codex\n' },
   { agent: ['--agent', 'codex'], model: ['--model', 'gpt-5.5'], starts: 'codex -m gpt-5.5 任务：row-codex-m\n' },
   { agent: ['--agent', 'agy'], model: [], starts: 'agy -i 任务：row-agy\n' },
@@ -338,8 +338,8 @@ it.each([
 })
 
 it.each([
-  { key: 'D-LABELLED', model: [], starts: 'claude -n D-LABELLED D-LABELLED --model sonnet --effort high /pstack:poteto-mode', recorded: 'sonnet' },
-  { key: 'D-OVERRIDDEN', model: ['--model', 'haiku'], starts: 'claude -n D-OVERRIDDEN D-OVERRIDDEN --model haiku --effort high /pstack:poteto-mode', recorded: 'haiku' },
+  { key: 'D-LABELLED', model: [], starts: 'claude -n D-LABELLED D-LABELLED --model sonnet --effort high /poteto-mode', recorded: 'sonnet' },
+  { key: 'D-OVERRIDDEN', model: ['--model', 'haiku'], starts: 'claude -n D-OVERRIDDEN D-OVERRIDDEN --model haiku --effort high /poteto-mode', recorded: 'haiku' },
   { key: 'D-CODEX-LABELLED', model: ['--agent', 'codex'], starts: 'codex -m sonnet -c model_reasoning_effort=high Read ', recorded: 'sonnet' },
 ])('runs the model and effort the ticket labels, unless --model names another: $starts', async ({ key, model, starts, recorded }) => {
   const id = (await team.as(null).tasks.create('nawaban', { id: key, text: `${key}\n\n${CRITERIA}`, labels: { key, model: 'sonnet', effort: 'high' } })).task.id
@@ -391,7 +391,7 @@ async function fileTheRunningWorkerAt(worktree: string, status = 'working') {
       state: 'live',
       name: 'first-ticket',
       cwd: worktree,
-      argv: ['env', `BOARD_URL=${url}`, 'claude', '--model', 'opus', '/pstack:poteto-mode 任务：A'],
+      argv: ['env', `BOARD_URL=${url}`, 'claude', '--model', 'opus', '/poteto-mode 任务：A'],
       labels: { 'revive.agent': 'claude', 'revive.session': WORKER_SESSION },
       status: { app: 'claude-code', state: status },
     }),
@@ -675,7 +675,7 @@ it('reads an extensionless file as a file and a dotted directory as a directory'
   expect((await dispatchInTheRepositoryAsWindowAaaa1111(['OV-DIR', '--brief', '整理 .github/ 下的配置'], hc)).hc).not.toMatch(/^ {2}hc t99/m)
 })
 
-const kickoffOf = (hc: string) => hc.slice(hc.indexOf('/pstack:poteto-mode '))
+const kickoffOf = (hc: string) => hc.slice(hc.indexOf('/poteto-mode '))
 
 async function pstackInstalledAt(version: string, config = 'claude') {
   const installPath = join(tmp, 'plugins', 'pstack', version)
@@ -686,14 +686,14 @@ async function pstackInstalledAt(version: string, config = 'claude') {
   return join(installPath, 'skills', 'poteto-mode', 'worker.md')
 }
 
-it.each(['1.0.0', '2.3.4'])('opens a claude kickoff with the worker.md of the pstack installed now, %s, still under /pstack:poteto-mode', async (version) => {
+it.each(['1.0.0', '2.3.4'])('opens a claude kickoff with the worker.md of the pstack installed now, %s, still under /poteto-mode', async (version) => {
   const config = `claude-${version}`
   const rules = await pstackInstalledAt(version, config)
   const key = `RD-${version.replaceAll('.', '')}`
   await newTask(key)
   const r = await dispatchInTheRepositoryAsWindowAaaa1111([key], { HC_ORCH: 'to1', CLAUDE_CONFIG_DIR: join(tmp, config) })
   expect([r.code, r.stderr]).toEqual([0, ''])
-  expect(kickoffOf(r.hc).split('\n').slice(0, 2)).toEqual([`/pstack:poteto-mode Read ${rules} before anything else.`, expect.stringMatching(new RegExp(`^任务：${key}（`))])
+  expect(kickoffOf(r.hc).split('\n').slice(0, 2)).toEqual([`/poteto-mode Read ${rules} before anything else.`, expect.stringMatching(new RegExp(`^任务：${key}（`))])
   expect(r.hc).toContain('worker.md 和这份派单冲突时以派单为准')
   expect(r.stdout).not.toContain('worker.md')
 })
@@ -718,7 +718,7 @@ it.each([
   await newTask(key)
   const r = await dispatchInTheRepositoryAsWindowAaaa1111([key], { HC_ORCH: 'to1', CLAUDE_CONFIG_DIR: config })
   expect([r.code, r.stderr]).toEqual([0, ''])
-  expect(kickoffOf(r.hc)).toMatch(new RegExp(`^/pstack:poteto-mode 任务：${key}（`))
+  expect(kickoffOf(r.hc)).toMatch(new RegExp(`^/poteto-mode 任务：${key}（`))
   expect(r.hc).not.toContain('worker.md')
   expect(r.stdout).toContain('没找到装好的 pstack 的 worker.md')
 })
@@ -732,11 +732,11 @@ it.each(['codex', 'agy'])('prepends pstack worker.md Read line for %s workers wh
   expect(r.stdout).not.toContain('worker.md')
 })
 
-it('disables /pstack:poteto-mode and worker.md Read line when --no-poteto is passed', async () => {
+it('disables /poteto-mode and worker.md Read line when --no-poteto is passed', async () => {
   await newTask('RD-NOPOT-CC')
   const cc = await dispatchInTheRepositoryAsWindowAaaa1111(['RD-NOPOT-CC', '--no-poteto'], { HC_ORCH: 'to1' })
   expect([cc.code, cc.stderr]).toEqual([0, ''])
-  expect(cc.hc).not.toContain('/pstack:poteto-mode')
+  expect(cc.hc).not.toContain('/poteto-mode')
   expect(cc.hc).not.toContain('worker.md')
   expect(cc.stdout).not.toContain('worker.md')
 

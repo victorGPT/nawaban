@@ -112,7 +112,7 @@ export function dispatchNatively(argv: string[]): Promise<number> {
     const brief = briefFor(key(task), task.id, as, wt, a.brief ?? NEXT_BRIEF, poteto ? await workerRulesOfTheInstalledPstackElseNull() : null)
     const env = [`BOARD_PROFILE=${as}`, ...ENV_NAMING_THIS_BOARD_NOT_ITS_TOKEN.flatMap((k) => (process.env[k] ? [`${k}=${process.env[k]}`] : [])), INPUT_BOX_EMPTY_UNTIL_SOMEONE_TYPES]
     const assignedAsBefore = await assignedBeforeTheWorkerCanClaim(task, as, principal, root, wt)
-    const address = await startedElseUndone(root, wt, name, ['env', ...env, 'claude', '-n', workerTitle(task.text.split('\n')[0]!, key(task)), '--session-id', session, '--model', model, ...(effort ? ['--effort', effort] : []), poteto ? `/pstack:poteto-mode ${brief}` : brief], assignedAsBefore)
+    const address = await startedElseUndone(root, wt, name, ['env', ...env, 'claude', '-n', workerTitle(task.text.split('\n')[0]!, key(task)), '--session-id', session, '--model', model, ...(effort ? ['--effort', effort] : []), poteto ? `/poteto-mode ${brief}` : brief], assignedAsBefore)
     await recordedAfterTheHandover(address, key(task), async () => {
       await quietly(said)(['label', task.id, `terminal=${address}`])
       await board().as(profile()).reply(task.id, block('nawaban-dispatch@2', { worker: name, terminal: address, accept: ACCEPTED_BY_THE_BODY, orchestrator: orch, agent: 'claude', model }))

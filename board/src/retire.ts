@@ -18,7 +18,7 @@ import { boardDirAsConfiguredWhenAsked, mainCheckoutRealPathOf, stdoutOrNullOnFa
 
 const exec = promisify(execFile)
 const AGENT_PROGRAMS = ['claude', 'codex', 'agy']
-const BRIEF_DISPATCH_STARTS_A_WORKER_WITH = /^(?:\/pstack:poteto-mode )?(?:Read .+ before anything else\.\n)?任务：([^\s（]+)/
+const BRIEF_DISPATCH_STARTS_A_WORKER_WITH = /^(?:\/(?:pstack:)?poteto-mode )?(?:Read .+ before anything else\.\n)?任务：([^\s（]+)/
 const CLOSE_CONFIRM_TRIES = 30
 const CLOSE_CONFIRM_PAUSE_MS = 500
 const RETRY_PAUSES_MS = [1_000, 2_000, 4_000, 8_000, 16_000]

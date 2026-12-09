@@ -31,7 +31,7 @@ const WORKER_TITLE_TASK_CHARS = 24
 const CONVENTIONAL_PREFIX = /^\s*[a-z]+(?:\(([^)]*)\))?!?:\s*/i
 type Runs = { model: string | undefined; effort: string | undefined; poteto?: boolean }
 const WORKER_ARGV = {
-  claude: ({ model, effort, poteto = true }: Runs, brief: string, title?: string) => ['claude', ...(title ? ['-n', title] : []), '--model', model ?? CLAUDE_MODEL_WHEN_NONE_IS_NAMED, ...(effort ? ['--effort', effort] : []), poteto ? `/pstack:poteto-mode ${brief}` : brief],
+  claude: ({ model, effort, poteto = true }: Runs, brief: string, title?: string) => ['claude', ...(title ? ['-n', title] : []), '--model', model ?? CLAUDE_MODEL_WHEN_NONE_IS_NAMED, ...(effort ? ['--effort', effort] : []), poteto ? `/poteto-mode ${brief}` : brief],
   codex: ({ model, effort }: Runs, brief: string) => ['codex', ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : []), brief],
   agy: ({ model, effort }: Runs, brief: string) => ['agy', ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), '-i', brief],
 }
@@ -328,12 +328,16 @@ export async function workerRulesOfTheInstalledPstackElseNull(): Promise<string 
     const found = installs.filter((i) => i.scope === 'user').map((i) => join(i.installPath, 'skills', 'poteto-mode', 'worker.md')).find((path) => existsSync(path))
     if (found) return found
   } catch {}
-  if (process.env.CLAUDE_CONFIG_DIR) return null
+  if (process.env.CLAUDE_CONFIG_DIR) {
+    const localSkill = join(process.env.CLAUDE_CONFIG_DIR, 'skills', 'poteto-mode', 'worker.md')
+    return existsSync(localSkill) ? localSkill : null
+  }
   const home = homedir()
   const fallbacks = [
+    join(home, '.agents', 'skills', 'poteto-mode', 'worker.md'),
+    join(home, '.claude', 'skills', 'poteto-mode', 'worker.md'),
     join(home, '.gemini', 'config', 'plugins', 'pstack', 'skills', 'poteto-mode', 'worker.md'),
     join(home, '.codex', 'plugins', 'pstack', 'skills', 'poteto-mode', 'worker.md'),
-    join(home, '.agents', 'skills', 'poteto-mode', 'worker.md'),
   ]
   return fallbacks.find((path) => existsSync(path)) ?? null
 }
